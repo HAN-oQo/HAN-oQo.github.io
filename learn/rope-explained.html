@@ -105,7 +105,7 @@
     <time datetime="2026-08-24">2026-08-24</time>
     <span class="sep">·</span>
     <span class="updated-label en">updated</span><span class="updated-label ko">갱신</span>
-    <time datetime="2026-11-27">2026-11-27</time>
+    <time datetime="2026-11-30">2026-11-30</time>
   </p>
 </header>
 
@@ -1596,6 +1596,87 @@ dim i+64  :   x_i+64  · cos(mθ_i)  +  ( x_i   ) · sin(mθ_i)   =   x_i+64  co
     <span class="tag"><span class="en">interleaved models use a different "rotate_half"</span><span class="ko">interleaved 방식은 다른 "rotate_half"를 쓴다</span></span>
     <span class="en">With interleaved pairing (§5.1 callout: pairs are <code class="inl">(x₀,x₁), (x₂,x₃), …</code>), the partner is the <b>neighbour</b>, so the helper swaps adjacent elements instead of halves: <code class="inl">[x₀,x₁,x₂,x₃] → [−x₁, x₀, −x₃, x₂]</code> (often called <code class="inl">rotate_every_two</code>; GPT-J style, <code class="inl">is_neox_style=False</code> in vLLM). Half-split spread through the GPT-NeoX and Llama implementations; in PyTorch it is just one slice and one concat. The math is the same either way.</span>
     <span class="ko">interleaved 방식(§5.1 callout: 쌍이 <code class="inl">(x₀,x₁), (x₂,x₃), …</code>)에서는 짝꿍이 <b>바로 옆 원소</b>다. 그래서 헬퍼가 절반이 아니라 이웃끼리 맞바꾼다: <code class="inl">[x₀,x₁,x₂,x₃] → [−x₁, x₀, −x₃, x₂]</code>. 흔히 <code class="inl">rotate_every_two</code>라고 부르고, GPT-J 방식이며 vLLM에서는 <code class="inl">is_neox_style=False</code>에 해당한다. half-split은 GPT-NeoX와 Llama 구현을 통해 널리 퍼졌고, PyTorch에서는 슬라이스와 concat 한 번으로 끝난다. 어느 쪽이든 수학은 같다.</span>
+  </div>
+
+  <h4><span class="en">A 4×4 matrix, end to end: the matrix route vs the kernel route</span><span class="ko">4×4 행렬로 끝까지: 행렬 곱 방식 vs 커널 방식</span></h4>
+  <p class="en">Same <code class="inl">x = [1, 2, 3, 4]</code>, but now with angles that are not 90°. We rotate it twice: once as the textbook matrix multiply, once the way the kernel does it. The numbers come out identical, and step 3 shows why.</p>
+  <p class="ko">같은 <code class="inl">x = [1, 2, 3, 4]</code>를 이번에는 90°가 아닌 각도로 돌린다. 한 번은 교과서식 행렬 곱으로, 한 번은 커널 방식으로 계산해서 숫자가 똑같이 나오는지 확인한다. 왜 똑같은지는 3단계에서 행렬을 쪼개서 보여 준다.</p>
+
+  <div class="step">
+    <span class="n"><span class="en">step 0 · setup</span><span class="ko">0단계 · 준비</span></span>
+    <p class="en">Half-split pairs: pair 0 = <code class="inl">(x₀, x₂) = (1, 3)</code>, pair 1 = <code class="inl">(x₁, x₃) = (2, 4)</code>. Angles are chosen from the 3-4-5 triangle so the arithmetic stays clean (in a real model each angle is <code class="inl">m·θ_j</code>):</p>
+    <p class="ko">half-split 쌍은 쌍 0 = <code class="inl">(x₀, x₂) = (1, 3)</code>, 쌍 1 = <code class="inl">(x₁, x₃) = (2, 4)</code>다. 계산이 깔끔하도록 각도는 3-4-5 직각삼각형에서 골랐다(실제 모델에서는 각도가 <code class="inl">m·θ_j</code>다).</p>
+    <div class="eq">pair 0 : cos = 0.6, sin = 0.8  (≈ 53.1°)<br>pair 1 : cos = 0.8, sin = 0.6  (≈ 36.9°)</div>
+  </div>
+
+  <div class="step">
+    <span class="n"><span class="en">step 1 · route A: build R and multiply</span><span class="ko">1단계 · 방식 A: R을 만들어서 곱한다</span></span>
+    <p class="en">Write the 4×4 rotation matrix in the half-split dimension order. Dim 0's partner is dim 2, so pair 0's 2×2 rotation lands in rows/columns 0 and 2; pair 1's lands in 1 and 3. The blocks are spread out, but each is the ordinary <code class="inl">[cos −sin; sin cos]</code>.</p>
+    <p class="ko">4×4 회전 행렬을 half-split 차원 순서대로 적는다. 차원 0의 짝꿍은 차원 2이므로, 쌍 0의 2×2 회전은 0번과 2번 행·열에 들어가고 쌍 1의 회전은 1번과 3번에 들어간다. 블록이 흩어져 있을 뿐, 각각은 평범한 <code class="inl">[cos −sin; sin cos]</code>이다.</p>
+    <div class="eq"><span class="mat">       c0    c1    c2    c3
+R = [ <span class="hl">0.6</span>    0   <span class="hl">−0.8</span>    0  ]   dim 0  (pair 0)
+    [  0    0.8    0   −0.6 ]   dim 1  (pair 1)
+    [ <span class="hl">0.8</span>    0    <span class="hl">0.6</span>    0  ]   dim 2  (pair 0)
+    [  0    0.6    0    0.8 ]   dim 3  (pair 1)</span></div>
+    <table>
+      <thead><tr><th><span class="en">row</span><span class="ko">행</span></th><th><span class="en">R[row] · x</span><span class="ko">R[행] · x</span></th><th class="num"><span class="en">result</span><span class="ko">결과</span></th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td><code class="inl">0.6·1 + 0·2 + (−0.8)·3 + 0·4</code></td><td class="num"><b>−1.8</b></td></tr>
+        <tr><td>1</td><td><code class="inl">0·1 + 0.8·2 + 0·3 + (−0.6)·4</code></td><td class="num"><b>−0.8</b></td></tr>
+        <tr><td>2</td><td><code class="inl">0.8·1 + 0·2 + 0.6·3 + 0·4</code></td><td class="num"><b>2.6</b></td></tr>
+        <tr><td>3</td><td><code class="inl">0·1 + 0.6·2 + 0·3 + 0.8·4</code></td><td class="num"><b>4.4</b></td></tr>
+      </tbody>
+    </table>
+    <p class="en">16 multiplies, and <b>8 of them are by zero</b>.</p>
+    <p class="ko">곱셈 16번 중 <b>8번은 0을 곱하는 헛일</b>이다.</p>
+  </div>
+
+  <div class="step">
+    <span class="n"><span class="en">step 2 · route B: what the kernel does</span><span class="ko">2단계 · 방식 B: 커널이 하는 계산</span></span>
+    <p class="en">No matrix. Two lookup vectors (<code class="inl">cos</code>, <code class="inl">sin</code>, each pair's value repeated per half), one <code class="inl">rotate_half</code>, then elementwise multiply and add:</p>
+    <p class="ko">행렬은 만들지 않는다. 룩업 벡터 두 개(<code class="inl">cos</code>, <code class="inl">sin</code>: 쌍마다의 값을 절반씩 반복)와 <code class="inl">rotate_half</code> 한 번, 그리고 원소별 곱셈과 덧셈만 쓴다.</p>
+    <table>
+      <thead><tr><th></th><th class="num">dim 0</th><th class="num">dim 1</th><th class="num">dim 2</th><th class="num">dim 3</th></tr></thead>
+      <tbody>
+        <tr><td><code class="inl">x</code></td><td class="num">1</td><td class="num">2</td><td class="num">3</td><td class="num">4</td></tr>
+        <tr><td><code class="inl">cos</code> <span class="en">(pairs 0,1,0,1)</span><span class="ko">(쌍 0,1,0,1)</span></td><td class="num">0.6</td><td class="num">0.8</td><td class="num">0.6</td><td class="num">0.8</td></tr>
+        <tr><td><code class="inl">x ⊙ cos</code></td><td class="num">0.6</td><td class="num">1.6</td><td class="num">1.8</td><td class="num">3.2</td></tr>
+        <tr><td><code class="inl">rotate_half(x)</code></td><td class="num">−3</td><td class="num">−4</td><td class="num">1</td><td class="num">2</td></tr>
+        <tr><td><code class="inl">sin</code></td><td class="num">0.8</td><td class="num">0.6</td><td class="num">0.8</td><td class="num">0.6</td></tr>
+        <tr><td><code class="inl">rotate_half(x) ⊙ sin</code></td><td class="num">−2.4</td><td class="num">−2.4</td><td class="num">0.8</td><td class="num">1.2</td></tr>
+        <tr><td><b><span class="en">sum</span><span class="ko">합</span></b></td><td class="num"><b>−1.8</b></td><td class="num"><b>−0.8</b></td><td class="num"><b>2.6</b></td><td class="num"><b>4.4</b></td></tr>
+      </tbody>
+    </table>
+    <p class="en">Same four numbers as route A ✓, with 8 multiplies and no zeros touched. Sanity check: pair 0 went <code class="inl">(1, 3) → (−1.8, 2.6)</code> and its squared length stays 10; pair 1 went <code class="inl">(2, 4) → (−0.8, 4.4)</code> and stays 20. A rotation, not a rescale.</p>
+    <p class="ko">방식 A와 네 숫자가 정확히 같다 ✓. 곱셈은 8번이고 0은 한 번도 건드리지 않는다. 검산도 해 보자. 쌍 0은 <code class="inl">(1, 3) → (−1.8, 2.6)</code>이고 길이의 제곱은 그대로 10이다. 쌍 1은 <code class="inl">(2, 4) → (−0.8, 4.4)</code>이고 그대로 20이다. 크기는 그대로 두고 방향만 돌렸다는 뜻이다.</p>
+  </div>
+
+  <div class="step">
+    <span class="n"><span class="en">step 3 · why they must be identical: split R in two</span><span class="ko">3단계 · 왜 반드시 같은가: R을 두 조각으로 쪼갠다</span></span>
+    <p class="en">First, <code class="inl">rotate_half</code> is itself a matrix. Each row has a single ±1 that picks that dimension's partner:</p>
+    <p class="ko">먼저 <code class="inl">rotate_half</code>도 행렬로 쓸 수 있다. 행마다 ±1이 딱 하나 있어서 그 차원의 짝꿍을 골라 온다.</p>
+    <div class="eq"><span class="mat">J = [ 0  0 −1  0 ]          [−3]
+    [ 0  0  0 −1 ]   J·x =  [−4]   = rotate_half(x)
+    [ 1  0  0  0 ]          [ 1]
+    [ 0  1  0  0 ]          [ 2]</span></div>
+    <p class="en">Now split R into its diagonal (the cos entries) and everything else (the sin entries). The "everything else" part is exactly <code class="inl">diag(sin) · J</code>:</p>
+    <p class="ko">이제 R을 대각선 부분(cos 성분)과 나머지 부분(sin 성분)으로 나눈다. 나머지 부분은 정확히 <code class="inl">diag(sin) · J</code>와 같다.</p>
+    <div class="eq"><span class="mat">       R                  diag(cos)               diag(sin) · J
+[0.6  0  −0.8  0 ]   [0.6  0    0    0 ]   [ 0    0  −0.8   0 ]
+[ 0  0.8   0 −0.6] = [ 0  0.8   0    0 ] + [ 0    0    0  −0.6]
+[0.8  0   0.6  0 ]   [ 0   0   0.6   0 ]   [0.8   0    0    0 ]
+[ 0  0.6   0  0.8]   [ 0   0    0   0.8]   [ 0   0.6   0    0 ]</span></div>
+    <p class="en">Multiply both sides by <code class="inl">x</code>. Multiplying by a diagonal matrix is just an elementwise multiply, so:</p>
+    <p class="ko">양변에 <code class="inl">x</code>를 곱한다. 대각 행렬을 곱하는 것은 원소별 곱셈과 같으므로 다음이 성립한다.</p>
+    <div class="eq">R·x = diag(cos)·x + diag(sin)·(J·x)<br>= <span class="hl">cos ⊙ x + sin ⊙ rotate_half(x)</span></div>
+    <p class="en">That is the kernel's formula, derived from the matrix. The kernel keeps only the two diagonals (the <code class="inl">cos</code>/<code class="inl">sin</code> tables) and replaces <code class="inl">J</code> with a slice-and-concat. Nothing is approximated; the zeros are simply never stored or multiplied.</p>
+    <p class="ko">커널 공식이 행렬에서 그대로 유도된다. 커널은 대각선 두 개(<code class="inl">cos</code>/<code class="inl">sin</code> 테이블)만 들고 있고, <code class="inl">J</code>는 슬라이스와 concat으로 대신한다. 근사한 부분은 없다. 0을 저장하지도 곱하지도 않을 뿐이다.</p>
+  </div>
+
+  <div class="step">
+    <span class="n"><span class="en">step 4 · scaling up to d = 128</span><span class="ko">4단계 · d = 128로 키우면</span></span>
+    <p class="en">If you reorder the dims as (0, 2, 1, 3), the same R becomes block-diagonal: <code class="inl">[[0.6, −0.8, 0, 0], [0.8, 0.6, 0, 0], [0, 0, 0.8, −0.6], [0, 0, 0.6, 0.8]]</code>. That is the picture in Fig 11 below. At <code class="inl">d = 4</code>, half of R is zeros (8 of 16). At <code class="inl">d = 128</code>, only 256 of 16,384 entries are nonzero, and the kernel route does 256 multiplies instead of 16,384.</p>
+    <p class="ko">차원 순서를 (0, 2, 1, 3)으로 바꾸면 같은 R이 블록 대각 행렬이 된다: <code class="inl">[[0.6, −0.8, 0, 0], [0.8, 0.6, 0, 0], [0, 0, 0.8, −0.6], [0, 0, 0.6, 0.8]]</code>. 아래 그림 11이 이 모습이다. <code class="inl">d = 4</code>에서는 R의 절반(16개 중 8개)이 0이다. <code class="inl">d = 128</code>에서는 16,384개 중 256개만 0이 아니고, 커널 방식은 곱셈 16,384번 대신 256번만 한다.</p>
   </div>
 
 
