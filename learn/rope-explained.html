@@ -105,7 +105,7 @@
     <time datetime="2026-08-24">2026-08-24</time>
     <span class="sep">·</span>
     <span class="updated-label en">updated</span><span class="updated-label ko">갱신</span>
-    <time datetime="2026-11-30">2026-11-30</time>
+    <time datetime="2026-12-09">2026-12-09</time>
   </p>
 </header>
 
@@ -392,7 +392,7 @@ class Attention(nn.Module):
   </svg>
   <p class="figcap"><span class="en">Fig 1b · Euler's formula, multiplication as rotation, conjugate as mirror. Drawn by the author.</span><span class="ko">그림 1b · 오일러 공식, 회전으로서의 곱셈, 거울로서의 켤레. 직접 그림.</span></p>
 
-  <div class="callout c-green">
+  <div class="callout c-teal">
     <span class="tag"><span class="en">so what is e^(imθ)?</span><span class="ko">그래서 e^(imθ)는?</span></span>
     <span class="en"><code class="inl">θ</code> is a fixed small angle per token, <code class="inl">m</code> is the token's position. <code class="inl">e^(imθ)</code> is the unit arrow at angle <b>m·θ</b>: "turn θ once per position step". With θ = 10°: token 0 → 0°, token 1 → 10°, token 3 → 30°. Multiplying a query by it <b>rotates the query by mθ</b> (fact 3). The inner product then pulls in a conjugate, which turns <code class="inl">+nθ</code> into <code class="inl">−nθ</code> (fact 4), and the angles add to <code class="inl">(m−n)θ</code>. That is the whole trick of §2–§3.</span>
     <span class="ko"><code class="inl">θ</code>는 토큰 하나당 도는 작은 고정 각도이고, <code class="inl">m</code>은 토큰의 위치다. <code class="inl">e^(imθ)</code>는 각도가 <b>m·θ</b>인 단위 화살표, 즉 "위치가 한 칸 늘 때마다 θ씩 돈다"는 뜻이다. θ = 10°라면 0번 토큰은 0°, 1번은 10°, 3번은 30°가 된다. query에 이것을 곱하면 <b>query가 mθ만큼 회전한다</b>(사실 3). 내적을 계산할 때 켤레가 끼어들어 <code class="inl">+nθ</code>를 <code class="inl">−nθ</code>로 바꾸고(사실 4), 두 각도가 더해져 <code class="inl">(m−n)θ</code>가 된다. §2와 §3의 핵심이 이것뿐이다.</span>
@@ -1539,57 +1539,87 @@ R(α)R(β) = ⎢                                                 ⎥
     <span class="ko">커널이 실제로 계산하는 것</span>
   </h2>
 
-  <p class="en">Nobody materializes <code class="inl">R_Θ(m)</code>: of its 16,384 entries only <b>256 are nonzero</b> (1.6%), so a full matmul wastes 98% of the FLOPs. The rotation becomes <b>two elementwise multiplies and one add</b>.</p>
-  <p class="ko"><code class="inl">R_Θ(m)</code>를 행렬로 만들어 쓰지는 않는다. 성분 16,384개 중 <b>0이 아닌 것은 256개</b>(1.6%)뿐이라 통째로 곱하면 FLOP의 98%가 0에 낭비된다. 대신 <b>원소별 곱 두 번과 덧셈 한 번</b>으로 계산한다.</p>
+  <p class="en">Forget the matrix for a moment. What has to happen is tiny: <b>rotate each pair of numbers by its angle</b>. The kernel just writes that same two-line formula so it runs on all pairs at once. Three steps, with the same numbers throughout.</p>
+  <p class="ko">행렬은 잠시 잊자. 해야 하는 일은 아주 작다. <b>숫자 쌍 하나하나를 자기 각도만큼 돌리는 것</b>이다. 커널은 그 두 줄짜리 공식을 모든 쌍에 한꺼번에 돌아가도록 적어 놓았을 뿐이다. 같은 숫자로 세 단계만 따라가 보자.</p>
 
-  <p class="en">Under half-split (pair <i>i</i> = dims <i>i</i>, <i>i</i>+64), define a helper that swaps the halves and negates one:</p>
-  <p class="ko">half-split(쌍 <i>i</i> = 차원 <i>i</i>, <i>i</i>+64)에서 두 절반을 맞바꾸고 한쪽 부호를 뒤집는 헬퍼를 쓴다.</p>
-
-  <div class="eq">
-    rotate_half(x) = [ −x<sub>64…127</sub> , x<sub>0…63</sub> ]<br><br>
-    RoPE(x, m) = x ⊙ cos(mΘ)  +  rotate_half(x) ⊙ sin(mΘ)
-  </div>
-
-  <p class="en"><code class="inl">cos(mΘ)</code> holds each of the 64 cosines <b>twice</b>. Dimensions <i>i</i> and <i>i</i>+64 get:</p>
-  <p class="ko"><code class="inl">cos(mΘ)</code>는 코사인 64개를 <b>두 번씩</b> 담은 128차원 벡터다. 차원 <i>i</i>와 <i>i</i>+64에는 이렇게 들어간다.</p>
-  <div class="eq"><span class="mat">dim i     :   x_i     · cos(mθ_i)  +  (−x_i+64) · sin(mθ_i)   =   x_i     cos − x_i+64 sin
-dim i+64  :   x_i+64  · cos(mθ_i)  +  ( x_i   ) · sin(mθ_i)   =   x_i+64  cos + x_i     sin</span></div>
-  <p class="en">This matches §4's <code class="inl">R(mθ)·[a; b] = [a cos − b sin ; a sin + b cos]</code> with <code class="inl">a = x_i</code>, <code class="inl">b = x_{i+64}</code>. ✓ Not an approximation: the same operation, skipping the zeros.</p>
-  <p class="ko">§4의 <code class="inl">R(mθ)·[a; b] = [a cos − b sin ; a sin + b cos]</code>에 <code class="inl">a = x_i</code>, <code class="inl">b = x_{i+64}</code>를 넣은 것과 같다. ✓ 근사가 아니라 <b>0을 건너뛴 같은 연산</b>이다.</p>
-
-  <h4><span class="en">rotate_half, slowly</span><span class="ko">rotate_half를 천천히</span></h4>
   <div class="step">
-    <span class="n"><span class="en">idea 1 · each element needs its partner</span><span class="ko">핵심 1 · 원소마다 짝꿍 값이 필요하다</span></span>
-    <p class="en">Rotating a pair <code class="inl">(a, b)</code> gives <code class="inl">(a cos − b sin, b cos + a sin)</code>. Look at what each output needs: the new <code class="inl">a</code> needs <b>−b</b>, the new <code class="inl">b</code> needs <b>+a</b>. Every element needs its <b>partner's value, with a sign</b>. With half-split pairing, the partner of dim <code class="inl">i</code> is <code class="inl">i+64</code> and vice versa, so "everyone's partner" is just the vector with its halves swapped. One half also needs a minus sign. That vector is <code class="inl">rotate_half(x)</code>:</p>
-    <p class="ko">쌍 <code class="inl">(a, b)</code>를 돌리면 <code class="inl">(a cos − b sin, b cos + a sin)</code>이 된다. 출력마다 무엇이 필요한지 보자. 새 <code class="inl">a</code>에는 <b>−b</b>가, 새 <code class="inl">b</code>에는 <b>+a</b>가 필요하다. 원소마다 <b>자기 짝꿍의 값을 부호와 함께</b> 가져와야 한다. half-split에서 차원 <code class="inl">i</code>의 짝꿍은 <code class="inl">i+64</code>이고 그 반대도 마찬가지다. 그래서 "모든 원소의 짝꿍 값"은 벡터의 앞뒤 절반을 맞바꾸기만 하면 얻어진다. 여기에 한쪽 절반에만 마이너스 부호를 붙인다. 그 벡터가 <code class="inl">rotate_half(x)</code>다.</p>
-    <div class="eq">x = [ a₀ … a₆₃ | b₀ … b₆₃ ]   →   rotate_half(x) = [ −b₀ … −b₆₃ | a₀ … a₆₃ ]</div>
-    <p class="en">Now the formula is purely elementwise: <code class="inl">out = x ⊙ cos + rotate_half(x) ⊙ sin</code>. Position i of <code class="inl">x</code> holds <code class="inl">a</code>, the same position of <code class="inl">rotate_half(x)</code> holds <code class="inl">−b</code>, and they line up with no indexing tricks.</p>
-    <p class="ko">이제 공식이 순수한 원소별 연산이 된다: <code class="inl">out = x ⊙ cos + rotate_half(x) ⊙ sin</code>. <code class="inl">x</code>의 i번째 칸에는 <code class="inl">a</code>가, <code class="inl">rotate_half(x)</code>의 같은 칸에는 <code class="inl">−b</code>가 들어 있어서 복잡한 인덱싱 없이 자리가 맞는다.</p>
+    <span class="n"><span class="en">step 1 · what has to happen: rotate ONE pair</span><span class="ko">1단계 · 원래 해야 하는 일: 쌍 하나를 돌린다</span></span>
+    <p class="en">Rotating two numbers <code class="inl">(a, b)</code> by an angle φ is two lines (§4):</p>
+    <p class="ko">두 숫자 <code class="inl">(a, b)</code>를 각도 φ만큼 돌리는 공식은 두 줄이다(§4).</p>
+    <div class="eq">a' = a·cos φ − b·sin φ<br>b' = b·cos φ + a·sin φ</div>
+    <p class="en">Take <code class="inl">(a, b) = (1, 3)</code> and an angle with <code class="inl">cos = 0.6</code>, <code class="inl">sin = 0.8</code> (≈ 53°, picked from the 3-4-5 triangle so the arithmetic stays clean):</p>
+    <p class="ko"><code class="inl">(a, b) = (1, 3)</code>을 <code class="inl">cos = 0.6</code>, <code class="inl">sin = 0.8</code>인 각도(약 53°)로 돌려 보자. 계산이 깔끔하도록 3-4-5 직각삼각형에서 고른 값이다.</p>
+    <div class="eq">a' = 1·0.6 − 3·0.8 = <span class="hl">−1.8</span><br>b' = 3·0.6 + 1·0.8 = <span class="hl">2.6</span></div>
+    <p class="en">That is all RoPE does to a pair. A rotation matrix is only another way of writing these two lines.</p>
+    <p class="ko">RoPE가 쌍 하나에 하는 일은 이것이 전부다. 회전 행렬은 이 두 줄을 다르게 적은 표기일 뿐이다.</p>
   </div>
 
   <div class="step">
-    <span class="n"><span class="en">idea 2 · rotate_half IS a 90° rotation</span><span class="ko">핵심 2 · rotate_half는 그 자체로 90° 회전이다</span></span>
-    <p class="en">Per pair, rotate_half maps <code class="inl">(a, b) → (−b, a)</code>. That is exactly <b>rotating the pair by 90°</b> (§1.3: multiplying by <code class="inl">i</code>). So the formula reads: <i>"rotated by φ = cos φ · (original) + sin φ · (original turned 90°)"</i>. Any rotation can be built from the arrow and its perpendicular, the same way a point on a circle is <code class="inl">cos φ · x̂ + sin φ · ŷ</code>.</p>
-    <p class="ko">쌍 단위로 보면 rotate_half는 <code class="inl">(a, b) → (−b, a)</code>다. 이것은 정확히 <b>쌍을 90° 돌린 것</b>이다(§1.3에서 <code class="inl">i</code>를 곱하는 것과 같다). 그래서 공식은 <i>"φ만큼 돌린 것 = cos φ · (원래 벡터) + sin φ · (90° 돌린 벡터)"</i>로 읽힌다. 원 위의 점이 <code class="inl">cos φ · x̂ + sin φ · ŷ</code>인 것처럼, 어떤 회전이든 원래 화살표와 그에 수직인 화살표를 섞어서 만들 수 있다.</p>
-    <div class="eq">x · e<sup>iφ</sup> = x · (cos φ + i sin φ) = cos φ · x  +  sin φ · <span class="hl">(i · x)</span><br><span class="lbl">i · x  ↔  rotate_half(x)</span></div>
+    <span class="n"><span class="en">step 2 · many pairs: the same two lines, on all pairs at once</span><span class="ko">2단계 · 쌍이 여러 개: 같은 두 줄을 모든 쌍에 동시에</span></span>
+    <p class="en">A head has many pairs. Shrink it to <code class="inl">x = [1, 2, 3, 4]</code>: two pairs. Under half-split, pair <i>i</i> is <code class="inl">(x_i, x_{i+d/2})</code>, so the pairs are <code class="inl">(1, 3)</code> and <code class="inl">(2, 4)</code>. In other words <b>the first half holds every pair's a, the second half every pair's b</b>:</p>
+    <p class="ko">head에는 쌍이 여러 개 있다. <code class="inl">x = [1, 2, 3, 4]</code>로 줄여서 쌍 두 개만 보자. half-split에서 쌍 <i>i</i>는 <code class="inl">(x_i, x_{i+d/2})</code>이므로 쌍은 <code class="inl">(1, 3)</code>과 <code class="inl">(2, 4)</code>다. 다시 말해 <b>앞 절반에는 모든 쌍의 a가, 뒤 절반에는 모든 쌍의 b가</b> 모여 있다.</p>
+    <div class="eq"><span class="mat">x   = [ 1, 2 | 3, 4 ]
+        └ A ┘   └ B ┘     A = [1, 2]  (each pair's a)
+                          B = [3, 4]  (each pair's b)
+cos = [0.6, 0.8]    sin = [0.8, 0.6]   (each pair has its own angle)</span></div>
+    <p class="en">Now write step 1's two lines with vectors instead of single numbers. Nothing new, just both pairs side by side:</p>
+    <p class="ko">이제 1단계의 두 줄을 숫자 하나 대신 벡터로 쓴다. 새로운 것은 없고, 두 쌍을 나란히 계산할 뿐이다.</p>
+    <div class="eq"><span class="mat">first half  = A·cos − B·sin = [1·0.6 − 3·0.8,  2·0.8 − 4·0.6] = [−1.8, −0.8]
+second half = B·cos + A·sin = [3·0.6 + 1·0.8,  4·0.8 + 2·0.6] = [ 2.6,  4.4]</span></div>
+    <p class="en">The first column is exactly step 1's pair <code class="inl">(1, 3) → (−1.8, 2.6)</code>. The second column is pair <code class="inl">(2, 4)</code> rotated by its own angle.</p>
+    <p class="ko">첫 번째 열은 1단계에서 계산한 쌍 <code class="inl">(1, 3) → (−1.8, 2.6)</code> 그대로다. 두 번째 열은 쌍 <code class="inl">(2, 4)</code>를 자기 각도로 돌린 결과다.</p>
   </div>
 
   <div class="step">
-    <span class="n"><span class="en">idea 3 · a 4-dim example by hand</span><span class="ko">핵심 3 · 4차원 예제를 손으로</span></span>
-    <p class="en">Take <code class="inl">d = 4</code>, <code class="inl">x = [1, 2, 3, 4]</code>. Half-split pairs are <code class="inl">(x₀, x₂) = (1, 3)</code> and <code class="inl">(x₁, x₃) = (2, 4)</code>. Give pair 0 an angle of 90° and pair 1 an angle of 0° to keep the numbers clean.</p>
-    <p class="ko"><code class="inl">d = 4</code>, <code class="inl">x = [1, 2, 3, 4]</code>로 두자. half-split 쌍은 <code class="inl">(x₀, x₂) = (1, 3)</code>과 <code class="inl">(x₁, x₃) = (2, 4)</code>다. 숫자를 깔끔하게 하려고 쌍 0의 각도는 90°, 쌍 1의 각도는 0°로 둔다.</p>
+    <span class="n"><span class="en">step 3 · glue the two lines into one: that is the kernel formula</span><span class="ko">3단계 · 두 줄을 한 줄로 이어 붙이면 커널 공식이 된다</span></span>
+    <p class="en">A GPU prefers one operation over the whole vector to "first half this way, second half that way". So glue the two lines together, column by column:</p>
+    <p class="ko">GPU는 "앞 절반은 이렇게, 뒤 절반은 저렇게"보다 벡터 전체에 같은 연산을 한 번 하는 쪽을 좋아한다. 그래서 두 줄을 칸끼리 맞춰 이어 붙인다.</p>
+    <div class="eq"><span class="mat">[ first | second ] = [  A | B ] ⊙ cos  +  [ −B | A ] ⊙ sin
+                      └── x ──┘           └ rotate_half(x) ┘</span></div>
+    <p class="en"><code class="inl">[A | B]</code> is just <code class="inl">x</code>. <code class="inl">[−B | A]</code> is <code class="inl">x</code> with its halves swapped and the front negated. That is all <code class="inl">rotate_half</code> is: it lines up, in every slot, the <b>partner value the formula needs</b> (<code class="inl">−b</code> next to each a, <code class="inl">+a</code> next to each b). The cos/sin vectors are repeated per half so each slot gets its pair's angle.</p>
+    <p class="ko"><code class="inl">[A | B]</code>는 그냥 <code class="inl">x</code>다. <code class="inl">[−B | A]</code>는 <code class="inl">x</code>의 앞뒤 절반을 맞바꾸고 앞쪽에 마이너스를 붙인 것이다. <code class="inl">rotate_half</code>가 하는 일은 이것뿐이다. 칸마다 <b>공식이 필요로 하는 짝꿍 값</b>(a 옆에는 <code class="inl">−b</code>, b 옆에는 <code class="inl">+a</code>)을 줄 세워 준다. cos/sin 벡터는 절반마다 한 번씩 반복해서, 각 칸이 자기 쌍의 각도를 받게 한다.</p>
     <table>
       <thead><tr><th></th><th class="num">dim 0</th><th class="num">dim 1</th><th class="num">dim 2</th><th class="num">dim 3</th></tr></thead>
       <tbody>
         <tr><td><code class="inl">x</code></td><td class="num">1</td><td class="num">2</td><td class="num">3</td><td class="num">4</td></tr>
+        <tr><td><code class="inl">cos</code> <span class="en">(pairs 0,1,0,1)</span><span class="ko">(쌍 0,1,0,1)</span></td><td class="num">0.6</td><td class="num">0.8</td><td class="num">0.6</td><td class="num">0.8</td></tr>
+        <tr><td><code class="inl">x ⊙ cos</code></td><td class="num">0.6</td><td class="num">1.6</td><td class="num">1.8</td><td class="num">3.2</td></tr>
         <tr><td><code class="inl">rotate_half(x)</code></td><td class="num">−3</td><td class="num">−4</td><td class="num">1</td><td class="num">2</td></tr>
-        <tr><td><code class="inl">cos</code> <span class="en">(dims belong to pairs 0, 1, 0, 1)</span><span class="ko">(각 차원이 속한 쌍: 0, 1, 0, 1)</span></td><td class="num">0</td><td class="num">1</td><td class="num">0</td><td class="num">1</td></tr>
-        <tr><td><code class="inl">sin</code></td><td class="num">1</td><td class="num">0</td><td class="num">1</td><td class="num">0</td></tr>
-        <tr><td><code class="inl">x⊙cos + rotate_half(x)⊙sin</code></td><td class="num"><b>−3</b></td><td class="num"><b>2</b></td><td class="num"><b>1</b></td><td class="num"><b>4</b></td></tr>
+        <tr><td><code class="inl">sin</code></td><td class="num">0.8</td><td class="num">0.6</td><td class="num">0.8</td><td class="num">0.6</td></tr>
+        <tr><td><code class="inl">rotate_half(x) ⊙ sin</code></td><td class="num">−2.4</td><td class="num">−2.4</td><td class="num">0.8</td><td class="num">1.2</td></tr>
+        <tr><td><b><span class="en">sum</span><span class="ko">합</span></b></td><td class="num"><b>−1.8</b></td><td class="num"><b>−0.8</b></td><td class="num"><b>2.6</b></td><td class="num"><b>4.4</b></td></tr>
       </tbody>
     </table>
-    <p class="en">Read the result back as pairs: pair 0 went <code class="inl">(1, 3) → (−3, 1)</code>, a 90° turn ✓. Pair 1 stayed <code class="inl">(2, 4)</code>, a 0° turn ✓. Notice <code class="inl">cos</code>/<code class="inl">sin</code> repeat with period 2 here (period 64 in a real head): that is the "each θ twice" in the pseudo-code below.</p>
-    <p class="ko">결과를 다시 쌍으로 읽어 보자. 쌍 0은 <code class="inl">(1, 3) → (−3, 1)</code>로 90° 돌았다 ✓. 쌍 1은 <code class="inl">(2, 4)</code> 그대로이고 0° 회전이다 ✓. 여기서 <code class="inl">cos</code>/<code class="inl">sin</code>이 주기 2로 반복되는 데 주목하자(실제 head에서는 주기 64다). 아래 의사 코드에서 "θ를 두 번씩" 담는 이유가 이것이다.</p>
+    <p class="en">Same four numbers as step 2 ✓. Same result because it is <b>the same formula from the start</b>, only rearranged so every slot does "multiply, multiply, add".</p>
+    <p class="ko">2단계와 네 숫자가 같다 ✓. 결과가 같은 이유는 <b>처음부터 같은 공식</b>이기 때문이다. 모든 칸이 "곱하고, 곱하고, 더한다"만 하도록 배치를 바꿨을 뿐이다.</p>
+  </div>
+
+  <div class="callout c-teal">
+    <span class="tag"><span class="en">in one breath</span><span class="ko">한 번에 정리</span></span>
+    <ul>
+      <li><span class="en"><b>What has to happen:</b> each pair gets <code class="inl">a cos − b sin</code>, <code class="inl">b cos + a sin</code>.</span><span class="ko"><b>원래 해야 하는 일:</b> 쌍마다 <code class="inl">a cos − b sin</code>, <code class="inl">b cos + a sin</code>을 계산한다.</span></li>
+      <li><span class="en"><b>What the kernel does:</b> the same thing for all pairs at once, with the two lines glued into one.</span><span class="ko"><b>커널이 하는 일:</b> 같은 계산을 모든 쌍에 동시에 하려고 두 줄을 한 줄로 이어 붙였다.</span></li>
+      <li><span class="en"><b>rotate_half:</b> places each slot's partner value (with its sign) under it, so the glued line is purely elementwise.</span><span class="ko"><b>rotate_half:</b> 칸마다 짝꿍 값을 부호와 함께 맞춰 놓아서, 이어 붙인 식이 순수한 원소별 연산이 되게 한다.</span></li>
+    </ul>
+  </div>
+
+  <h4><span class="en">The same thing at real size (d = 128)</span><span class="ko">실제 크기(d = 128)로 쓰면</span></h4>
+  <p class="en">Nothing changes except the sizes: pair <i>i</i> is dims <i>i</i> and <i>i</i>+64, the halves are 64 wide, and <code class="inl">cos(mΘ)</code> holds each of the 64 cosines <b>twice</b>.</p>
+  <p class="ko">크기만 달라질 뿐 바뀌는 것은 없다. 쌍 <i>i</i>는 차원 <i>i</i>와 <i>i</i>+64이고, 절반의 폭은 64이며, <code class="inl">cos(mΘ)</code>는 코사인 64개를 <b>두 번씩</b> 담은 128차원 벡터다.</p>
+  <div class="eq">
+    rotate_half(x) = [ −x<sub>64…127</sub> , x<sub>0…63</sub> ]<br><br>
+    RoPE(x, m) = x ⊙ cos(mΘ)  +  rotate_half(x) ⊙ sin(mΘ)
+  </div>
+  <div class="eq"><span class="mat">dim i     :   x_i     · cos(mθ_i)  +  (−x_i+64) · sin(mθ_i)   =   x_i     cos − x_i+64 sin
+dim i+64  :   x_i+64  · cos(mθ_i)  +  ( x_i   ) · sin(mθ_i)   =   x_i+64  cos + x_i     sin</span></div>
+  <p class="en">Row by row, this is step 1's <code class="inl">a cos − b sin</code>, <code class="inl">b cos + a sin</code> with <code class="inl">a = x_i</code>, <code class="inl">b = x_{i+64}</code>. ✓</p>
+  <p class="ko">줄마다 1단계의 <code class="inl">a cos − b sin</code>, <code class="inl">b cos + a sin</code>에 <code class="inl">a = x_i</code>, <code class="inl">b = x_{i+64}</code>를 넣은 것과 같다. ✓</p>
+
+  <div class="step">
+    <span class="n"><span class="en">another view · rotate_half IS a 90° rotation</span><span class="ko">다른 시각 · rotate_half는 그 자체로 90° 회전이다</span></span>
+    <p class="en">Per pair, rotate_half maps <code class="inl">(a, b) → (−b, a)</code>. That is exactly <b>rotating the pair by 90°</b> (§1.3: multiplying by <code class="inl">i</code>). So the formula reads: <i>"rotated by φ = cos φ · (original) + sin φ · (original turned 90°)"</i>. Any rotation can be built from the arrow and its perpendicular, the same way a point on a circle is <code class="inl">cos φ · x̂ + sin φ · ŷ</code>.</p>
+    <p class="ko">쌍 단위로 보면 rotate_half는 <code class="inl">(a, b) → (−b, a)</code>다. 이것은 정확히 <b>쌍을 90° 돌린 것</b>이다(§1.3에서 <code class="inl">i</code>를 곱하는 것과 같다). 그래서 공식은 <i>"φ만큼 돌린 것 = cos φ · (원래 벡터) + sin φ · (90° 돌린 벡터)"</i>로 읽힌다. 원 위의 점이 <code class="inl">cos φ · x̂ + sin φ · ŷ</code>인 것처럼, 어떤 회전이든 원래 화살표와 그에 수직인 화살표를 섞어서 만들 수 있다.</p>
+    <div class="eq">x · e<sup>iφ</sup> = x · (cos φ + i sin φ) = cos φ · x  +  sin φ · <span class="hl">(i · x)</span><br><span class="lbl">i · x  ↔  rotate_half(x)</span></div>
   </div>
 
   <div class="callout c-amber">
@@ -1598,19 +1628,12 @@ dim i+64  :   x_i+64  · cos(mθ_i)  +  ( x_i   ) · sin(mθ_i)   =   x_i+64  co
     <span class="ko">interleaved 방식(§5.1 callout: 쌍이 <code class="inl">(x₀,x₁), (x₂,x₃), …</code>)에서는 짝꿍이 <b>바로 옆 원소</b>다. 그래서 헬퍼가 절반이 아니라 이웃끼리 맞바꾼다: <code class="inl">[x₀,x₁,x₂,x₃] → [−x₁, x₀, −x₃, x₂]</code>. 흔히 <code class="inl">rotate_every_two</code>라고 부르고, GPT-J 방식이며 vLLM에서는 <code class="inl">is_neox_style=False</code>에 해당한다. half-split은 GPT-NeoX와 Llama 구현을 통해 널리 퍼졌고, PyTorch에서는 슬라이스와 concat 한 번으로 끝난다. 어느 쪽이든 수학은 같다.</span>
   </div>
 
-  <h4><span class="en">A 4×4 matrix, end to end: the matrix route vs the kernel route</span><span class="ko">4×4 행렬로 끝까지: 행렬 곱 방식 vs 커널 방식</span></h4>
-  <p class="en">Same <code class="inl">x = [1, 2, 3, 4]</code>, but now with angles that are not 90°. We rotate it twice: once as the textbook matrix multiply, once the way the kernel does it. The numbers come out identical, and step 3 shows why.</p>
-  <p class="ko">같은 <code class="inl">x = [1, 2, 3, 4]</code>를 이번에는 90°가 아닌 각도로 돌린다. 한 번은 교과서식 행렬 곱으로, 한 번은 커널 방식으로 계산해서 숫자가 똑같이 나오는지 확인한다. 왜 똑같은지는 3단계에서 행렬을 쪼개서 보여 준다.</p>
+  <h4><span class="en">Appendix: does the matrix give the same answer?</span><span class="ko">부록: 행렬로 곱해도 똑같은가</span></h4>
+  <p class="en">Optional. §4 wrote the rotation as a matrix <code class="inl">R</code>. Here we build it for the same <code class="inl">x = [1, 2, 3, 4]</code> and angles, multiply, and see why the kernel never needs to build it: of its 16,384 entries at <code class="inl">d = 128</code>, only <b>256 are nonzero</b>.</p>
+  <p class="ko">건너뛰어도 되는 확인용이다. §4에서는 회전을 행렬 <code class="inl">R</code>로 적었다. 여기서는 같은 <code class="inl">x = [1, 2, 3, 4]</code>와 각도로 R을 실제로 만들어 곱해 보고, 커널이 왜 R을 만들 필요가 없는지 본다. <code class="inl">d = 128</code>이면 R의 성분 16,384개 중 <b>0이 아닌 것은 256개</b>뿐이다.</p>
 
   <div class="step">
-    <span class="n"><span class="en">step 0 · setup</span><span class="ko">0단계 · 준비</span></span>
-    <p class="en">Half-split pairs: pair 0 = <code class="inl">(x₀, x₂) = (1, 3)</code>, pair 1 = <code class="inl">(x₁, x₃) = (2, 4)</code>. Angles are chosen from the 3-4-5 triangle so the arithmetic stays clean (in a real model each angle is <code class="inl">m·θ_j</code>):</p>
-    <p class="ko">half-split 쌍은 쌍 0 = <code class="inl">(x₀, x₂) = (1, 3)</code>, 쌍 1 = <code class="inl">(x₁, x₃) = (2, 4)</code>다. 계산이 깔끔하도록 각도는 3-4-5 직각삼각형에서 골랐다(실제 모델에서는 각도가 <code class="inl">m·θ_j</code>다).</p>
-    <div class="eq">pair 0 : cos = 0.6, sin = 0.8  (≈ 53.1°)<br>pair 1 : cos = 0.8, sin = 0.6  (≈ 36.9°)</div>
-  </div>
-
-  <div class="step">
-    <span class="n"><span class="en">step 1 · route A: build R and multiply</span><span class="ko">1단계 · 방식 A: R을 만들어서 곱한다</span></span>
+    <span class="n"><span class="en">check 1 · build R and multiply</span><span class="ko">확인 1 · R을 만들어서 곱한다</span></span>
     <p class="en">Write the 4×4 rotation matrix in the half-split dimension order. Dim 0's partner is dim 2, so pair 0's 2×2 rotation lands in rows/columns 0 and 2; pair 1's lands in 1 and 3. The blocks are spread out, but each is the ordinary <code class="inl">[cos −sin; sin cos]</code>.</p>
     <p class="ko">4×4 회전 행렬을 half-split 차원 순서대로 적는다. 차원 0의 짝꿍은 차원 2이므로, 쌍 0의 2×2 회전은 0번과 2번 행·열에 들어가고 쌍 1의 회전은 1번과 3번에 들어간다. 블록이 흩어져 있을 뿐, 각각은 평범한 <code class="inl">[cos −sin; sin cos]</code>이다.</p>
     <div class="eq"><span class="mat">       c0    c1    c2    c3
@@ -1627,32 +1650,12 @@ R = [ <span class="hl">0.6</span>    0   <span class="hl">−0.8</span>    0  ] 
         <tr><td>3</td><td><code class="inl">0·1 + 0.6·2 + 0·3 + 0.8·4</code></td><td class="num"><b>4.4</b></td></tr>
       </tbody>
     </table>
-    <p class="en">16 multiplies, and <b>8 of them are by zero</b>.</p>
-    <p class="ko">곱셈 16번 중 <b>8번은 0을 곱하는 헛일</b>이다.</p>
+    <p class="en">Same <code class="inl">[−1.8, −0.8, 2.6, 4.4]</code> as step 3 ✓, but with 16 multiplies, <b>8 of them by zero</b>.</p>
+    <p class="ko">3단계와 같은 <code class="inl">[−1.8, −0.8, 2.6, 4.4]</code>가 나온다 ✓. 다만 곱셈 16번 중 <b>8번은 0을 곱하는 헛일</b>이다.</p>
   </div>
 
   <div class="step">
-    <span class="n"><span class="en">step 2 · route B: what the kernel does</span><span class="ko">2단계 · 방식 B: 커널이 하는 계산</span></span>
-    <p class="en">No matrix. Two lookup vectors (<code class="inl">cos</code>, <code class="inl">sin</code>, each pair's value repeated per half), one <code class="inl">rotate_half</code>, then elementwise multiply and add:</p>
-    <p class="ko">행렬은 만들지 않는다. 룩업 벡터 두 개(<code class="inl">cos</code>, <code class="inl">sin</code>: 쌍마다의 값을 절반씩 반복)와 <code class="inl">rotate_half</code> 한 번, 그리고 원소별 곱셈과 덧셈만 쓴다.</p>
-    <table>
-      <thead><tr><th></th><th class="num">dim 0</th><th class="num">dim 1</th><th class="num">dim 2</th><th class="num">dim 3</th></tr></thead>
-      <tbody>
-        <tr><td><code class="inl">x</code></td><td class="num">1</td><td class="num">2</td><td class="num">3</td><td class="num">4</td></tr>
-        <tr><td><code class="inl">cos</code> <span class="en">(pairs 0,1,0,1)</span><span class="ko">(쌍 0,1,0,1)</span></td><td class="num">0.6</td><td class="num">0.8</td><td class="num">0.6</td><td class="num">0.8</td></tr>
-        <tr><td><code class="inl">x ⊙ cos</code></td><td class="num">0.6</td><td class="num">1.6</td><td class="num">1.8</td><td class="num">3.2</td></tr>
-        <tr><td><code class="inl">rotate_half(x)</code></td><td class="num">−3</td><td class="num">−4</td><td class="num">1</td><td class="num">2</td></tr>
-        <tr><td><code class="inl">sin</code></td><td class="num">0.8</td><td class="num">0.6</td><td class="num">0.8</td><td class="num">0.6</td></tr>
-        <tr><td><code class="inl">rotate_half(x) ⊙ sin</code></td><td class="num">−2.4</td><td class="num">−2.4</td><td class="num">0.8</td><td class="num">1.2</td></tr>
-        <tr><td><b><span class="en">sum</span><span class="ko">합</span></b></td><td class="num"><b>−1.8</b></td><td class="num"><b>−0.8</b></td><td class="num"><b>2.6</b></td><td class="num"><b>4.4</b></td></tr>
-      </tbody>
-    </table>
-    <p class="en">Same four numbers as route A ✓, with 8 multiplies and no zeros touched. Sanity check: pair 0 went <code class="inl">(1, 3) → (−1.8, 2.6)</code> and its squared length stays 10; pair 1 went <code class="inl">(2, 4) → (−0.8, 4.4)</code> and stays 20. A rotation, not a rescale.</p>
-    <p class="ko">방식 A와 네 숫자가 정확히 같다 ✓. 곱셈은 8번이고 0은 한 번도 건드리지 않는다. 검산도 해 보자. 쌍 0은 <code class="inl">(1, 3) → (−1.8, 2.6)</code>이고 길이의 제곱은 그대로 10이다. 쌍 1은 <code class="inl">(2, 4) → (−0.8, 4.4)</code>이고 그대로 20이다. 크기는 그대로 두고 방향만 돌렸다는 뜻이다.</p>
-  </div>
-
-  <div class="step">
-    <span class="n"><span class="en">step 3 · why they must be identical: split R in two</span><span class="ko">3단계 · 왜 반드시 같은가: R을 두 조각으로 쪼갠다</span></span>
+    <span class="n"><span class="en">check 2 · why they must be identical: split R in two</span><span class="ko">확인 2 · 왜 반드시 같은가: R을 두 조각으로 쪼갠다</span></span>
     <p class="en">First, <code class="inl">rotate_half</code> is itself a matrix. Each row has a single ±1 that picks that dimension's partner:</p>
     <p class="ko">먼저 <code class="inl">rotate_half</code>도 행렬로 쓸 수 있다. 행마다 ±1이 딱 하나 있어서 그 차원의 짝꿍을 골라 온다.</p>
     <div class="eq"><span class="mat">J = [ 0  0 −1  0 ]          [−3]
@@ -1674,7 +1677,7 @@ R = [ <span class="hl">0.6</span>    0   <span class="hl">−0.8</span>    0  ] 
   </div>
 
   <div class="step">
-    <span class="n"><span class="en">step 4 · scaling up to d = 128</span><span class="ko">4단계 · d = 128로 키우면</span></span>
+    <span class="n"><span class="en">check 3 · scaling up to d = 128</span><span class="ko">확인 3 · d = 128로 키우면</span></span>
     <p class="en">If you reorder the dims as (0, 2, 1, 3), the same R becomes block-diagonal: <code class="inl">[[0.6, −0.8, 0, 0], [0.8, 0.6, 0, 0], [0, 0, 0.8, −0.6], [0, 0, 0.6, 0.8]]</code>. That is the picture in Fig 11 below. At <code class="inl">d = 4</code>, half of R is zeros (8 of 16). At <code class="inl">d = 128</code>, only 256 of 16,384 entries are nonzero, and the kernel route does 256 multiplies instead of 16,384.</p>
     <p class="ko">차원 순서를 (0, 2, 1, 3)으로 바꾸면 같은 R이 블록 대각 행렬이 된다: <code class="inl">[[0.6, −0.8, 0, 0], [0.8, 0.6, 0, 0], [0, 0, 0.8, −0.6], [0, 0, 0.6, 0.8]]</code>. 아래 그림 11이 이 모습이다. <code class="inl">d = 4</code>에서는 R의 절반(16개 중 8개)이 0이다. <code class="inl">d = 128</code>에서는 16,384개 중 256개만 0이 아니고, 커널 방식은 곱셈 16,384번 대신 256번만 한다.</p>
   </div>
