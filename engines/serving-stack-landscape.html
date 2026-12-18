@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Serving stacks compared — 5 gateways × 6 engines: code structure, KV cache management, and why they differ</title>
+<link rel="stylesheet" href="../assets/theme.css">
+<link rel="stylesheet" href="../assets/i18n.css">
+<style>
+  body{line-height:1.7; font-size:16px}
+  .wrap{max-width:900px;margin:0 auto;padding:48px 24px 96px}
+  .crumb{font-size:12.5px;color:var(--muted);margin:0 0 16px}
+  .crumb a{color:var(--muted);text-decoration:none;border-bottom:1px dotted var(--muted)}
+  .crumb a:hover{color:var(--ink)}
+  header.hero{border:1px solid var(--line);border-radius:16px;padding:32px 32px 28px;
+    background:linear-gradient(160deg,#ffffff,#f3f1ea);margin-bottom:32px}
+  .hero h1{margin:0 0 8px;font-size:26px;letter-spacing:-0.01em;line-height:1.3}
+  .hero .lede{font-size:15.5px;color:var(--muted);margin:6px 0}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  .badge{font-size:12.5px;padding:4px 11px;border-radius:999px;background:var(--gray-bg);
+    border:1px solid var(--line);color:var(--muted)}
+  .badge a{color:var(--blue-ink);text-decoration:none;font-weight:600}
+  nav.toc{border:1px solid var(--line);border-radius:12px;background:var(--card);
+    padding:18px 22px;margin-bottom:36px}
+  nav.toc h4{margin:0 0 10px;font-size:13px;color:var(--faint);letter-spacing:0.04em;text-transform:uppercase}
+  nav.toc ol{margin:0;padding-left:22px}
+  nav.toc li{margin:4px 0}
+  nav.toc a{color:var(--ink);text-decoration:none;border-bottom:1px dashed var(--line)}
+  nav.toc a:hover{color:var(--blue-ink)}
+  section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px 30px;margin:20px 0}
+  h2{font-size:21px;margin:0 0 8px;font-weight:700;display:flex;align-items:baseline;gap:10px}
+  h2 .num{font-size:13px;color:#fff;background:var(--blue-ink);border-radius:8px;padding:2px 10px;font-weight:700;flex:none}
+  h3{font-size:16.5px;margin:24px 0 6px;font-weight:600}
+  h4{font-size:14.5px;margin:16px 0 4px;font-weight:600;color:var(--ink)}
+  p{margin:10px 0}
+  .muted{color:var(--muted)}
+  pre{background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:14px 16px;overflow-x:auto;
+    font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;margin:12px 0}
+  .callout{border-radius:10px;padding:14px 16px;margin:14px 0;font-size:15px}
+  .callout .tag{font-weight:700;font-size:12px;letter-spacing:0.04em;text-transform:uppercase;display:block;margin-bottom:4px}
+  .c-blue{background:var(--blue-bg);color:var(--blue-ink)} .c-blue .tag{color:var(--blue-ink)}
+  .c-amber{background:var(--amber-bg);color:var(--amber-ink)} .c-amber .tag{color:var(--amber-ink)}
+  .c-teal{background:var(--teal-bg);color:var(--teal-ink)} .c-teal .tag{color:var(--teal-ink)}
+  .c-purple{background:var(--purple-bg);color:var(--purple-ink)} .c-purple .tag{color:var(--purple-ink)}
+  .c-coral{background:var(--coral-bg);color:var(--coral-ink)} .c-coral .tag{color:var(--coral-ink)}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.03em;background:#fafbfd}
+  code.inl{background:var(--blue-bg);color:var(--blue-ink);padding:1px 6px;border-radius:5px;font-size:13px;
+    font-family:"SF Mono",Menlo,Consolas,monospace}
+  a.src{color:var(--blue-ink);text-decoration:none;border-bottom:1px dotted var(--blue-bd)}
+  .post-meta{font-size:12px;color:var(--faint);margin:6px 0 0;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin:16px 0}
+  @media(max-width:680px){.grid2,.grid3{grid-template-columns:1fr}}
+  .mini{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fafbfd}
+  .mini h4{margin:0 0 6px;font-size:13.5px}
+  .mini p{margin:0;font-size:13px;color:var(--muted)}
+  blockquote.q{border-left:3px solid var(--blue-bd);background:var(--blue-bg);margin:14px 0;
+    padding:11px 16px;border-radius:0 10px 10px 0;font-size:14px;color:var(--blue-ink)}
+  blockquote.q p{margin:0;font-style:italic}
+  blockquote.q cite{display:block;margin-top:7px;font-style:normal;font-size:12px;color:var(--muted)}
+  blockquote.q cite a{color:var(--blue-ink);text-decoration:none;border-bottom:1px dotted var(--blue-bd)}
+  svg.fig{margin:16px 0 4px;display:block;max-width:100%;height:auto}
+  .figcap{font-size:12.5px;color:var(--faint);margin:0 0 14px;text-align:center}
+  .flow{list-style:none;padding:0;margin:14px 0;counter-reset:fl}
+  .flow>li{position:relative;padding:10px 0 12px 40px;border-bottom:1px solid var(--line)}
+  .flow>li::before{counter-increment:fl;content:counter(fl);position:absolute;left:0;top:9px;
+    width:26px;height:26px;border-radius:50%;background:var(--blue-ink);color:#fff;font-size:12px;
+    font-weight:700;display:flex;align-items:center;justify-content:center}
+  .flow code{font-size:12px}
+  .flow a.pl{font-size:11.5px;color:var(--muted);border-bottom:1px dotted var(--muted);text-decoration:none}
+  .flow a.pl:hover{color:var(--blue-ink)}
+  ul.srcs{font-size:13px;line-height:1.5;padding-left:20px}
+  ul.srcs li{margin:5px 0}
+  ul.srcs a{color:var(--blue-ink);text-decoration:none;border-bottom:1px dotted var(--blue-bd);word-break:break-all}
+  footer{color:var(--faint);font-size:13px;text-align:center;margin-top:40px;border-top:1px solid var(--line);padding-top:18px}
+  .tw{overflow-x:auto;margin:14px 0}
+  .tw table{margin:0;min-width:760px}
+  table.cmp td:first-child{font-weight:600;white-space:nowrap}
+  table.cmp td{font-size:13px}
+  .pill{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);margin:1px 2px 1px 0}
+  .p-nv{background:var(--green-bg);border-color:var(--green-bd);color:var(--green-ink)}
+  .p-amd{background:var(--red-bg);border-color:var(--red-bd);color:var(--coral-ink)}
+  .p-com{background:var(--blue-bg);border-color:var(--blue-bd);color:var(--blue-ink)}
+  .p-ls{background:var(--purple-bg);border-color:var(--purple-bd);color:var(--purple-ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<p class="crumb"><a href="../">←
+  <span class="en">Home</span><span class="ko">홈</span>
+</a> · <a href="./"><span class="en">Engines</span><span class="ko">엔진·코드</span></a></p>
+
+<header class="hero">
+  <h1>
+    <span class="en">Serving stacks compared: 5 gateways × 6 engines — code structure, KV cache management, and why they differ</span>
+    <span class="ko">서빙 스택 비교: 게이트웨이 5종 × 엔진 6종의 코드 구조, KV 캐시 관리, 그리고 차이가 생긴 이유</span>
+  </h1>
+  <p class="lede">
+    <span class="en">Dynamo, llm-d, AMD Infera, SMG and SGLang Router on the routing side; vLLM, SGLang, TokenSpeed, TensorRT-LLM, ATOM (and OpenEngine, which turns out to be a protocol) on the engine side. Every repo was shallow-cloned on 2026-12-18 and read at a pinned SHA. The question is not who built what, but <b>where each one keeps its KV index, what it hashes, who owns the truth, and which design pressure produced that choice</b>.</span>
+    <span class="ko">라우팅 쪽은 Dynamo, llm-d, AMD Infera, SMG, SGLang Router이고, 엔진 쪽은 vLLM, SGLang, TokenSpeed, TensorRT-LLM, ATOM이다. OpenEngine은 조사해 보니 엔진이 아니라 프로토콜이었다. 모든 레포를 2026-12-18에 받아 고정 SHA로 읽었다. 누가 만들었는지보다 <b>KV 인덱스를 어디에 두는지, 무엇을 해시하는지, 진실을 누가 소유하는지, 어떤 설계 압력이 그 선택을 낳았는지</b>를 비교한다.</span>
+  </p>
+  <div class="meta">
+    <span class="badge"><a href="https://github.com/vllm-project/vllm/tree/afee139e11ffa76a02bb426246aa46fb190eca6f">vLLM @ afee139</a></span>
+    <span class="badge"><a href="https://github.com/sgl-project/sglang/tree/adda3cac780823613a2cc06d548063242a81ca63">SGLang @ adda3ca</a></span>
+    <span class="badge"><a href="https://github.com/lightseekorg/tokenspeed/tree/1120bbb06422b07fe625958d254cead66214b7d9">TokenSpeed @ 1120bbb</a></span>
+    <span class="badge"><a href="https://github.com/NVIDIA/TensorRT-LLM/tree/0c33a133847d56974ea8f55d7586b90ce09d51f2">TRT-LLM @ 0c33a13</a></span>
+    <span class="badge"><a href="https://github.com/ROCm/ATOM/tree/43abdb4a1b1350409ed9dc6dc7843681541e5035">ATOM @ 43abdb4</a></span>
+    <span class="badge"><a href="https://github.com/ai-dynamo/openengine/tree/0166d57b0601eba4e6a8b20c5012e2ce9f916ddd">OpenEngine @ 0166d57</a></span>
+    <span class="badge"><a href="https://github.com/ai-dynamo/dynamo/tree/6d3e37bb233ce6f4c3bf8db5ea8016aa9529d4c1">Dynamo @ 6d3e37b</a></span>
+    <span class="badge"><a href="https://github.com/llm-d/llm-d-router/tree/dd8337b71b83e234c074bf67a2fd39ac8a6c5c36">llm-d-router @ dd8337b</a></span>
+    <span class="badge"><a href="https://github.com/smg-project/smg/tree/5f4ef37bccd83d806849f71b3476c5056d3feda0">SMG @ 5f4ef37</a></span>
+    <span class="badge"><a href="https://github.com/AMD-AGI/Infera/tree/eff92716a79d06803238b99837c6063f4d651381">Infera @ eff9271</a></span>
+    <span class="badge"><span class="en">Deep dive · comparison</span><span class="ko">딥다이브 · 비교</span></span>
+  </div>
+  <p class="post-meta"><time datetime="2026-12-18">2026-12-18</time></p>
+</header>
+
+<nav class="toc">
+  <h4><span class="en">Contents</span><span class="ko">목차</span></h4>
+  <ol>
+    <li><a href="#s1"><span class="en">1. The map: two layers, one wire format</span><span class="ko">1. 지도: 두 개의 층과 하나의 와이어 포맷</span></a></li>
+    <li><a href="#s2"><span class="en">2. Engines: how the code is laid out</span><span class="ko">2. 엔진: 코드는 어떻게 나뉘어 있나</span></a></li>
+    <li><a href="#s3"><span class="en">3. Engines: KV cache management, side by side</span><span class="ko">3. 엔진: KV 캐시 관리를 나란히 놓고 보기</span></a></li>
+    <li><a href="#s4"><span class="en">4. Why the engines diverged (and where they are converging)</span><span class="ko">4. 엔진들은 왜 갈라졌고, 어디로 다시 모이는가</span></a></li>
+    <li><a href="#s5"><span class="en">5. Gateways: who knows what KV is where</span><span class="ko">5. 게이트웨이: 어느 KV가 어디 있는지 누가 아는가</span></a></li>
+    <li><a href="#s6"><span class="en">6. Why the gateways diverged</span><span class="ko">6. 게이트웨이들은 왜 갈라졌나</span></a></li>
+    <li><a href="#s7"><span class="en">7. Stale assumptions and our angle</span><span class="ko">7. 낡은 상식 정리와 우리 관점</span></a></li>
+    <li><a href="#s8"><span class="en">8. Sources</span><span class="ko">8. 출처</span></a></li>
+  </ol>
+</nav>
+
+<div class="callout c-blue">
+  <span class="tag"><span class="en">one-line summary</span><span class="ko">한 줄 요약</span></span>
+  <ul class="en">
+    <li><b>Engines split on the prefix index.</b> vLLM, TokenSpeed and ATOM use a flat map of chained block hashes. SGLang uses a token radix tree. TRT-LLM uses a trie (V1) and now a SHA-256 radix tree (V2).</li>
+    <li><b>Gateways split on where KV truth comes from.</b> They either guess from their own routing history (approximate tree) or rebuild the engines' state from KV events. The trend is clearly toward events.</li>
+    <li><b>The divergence came from different first workloads and owners</b>: OS paging for vLLM, LM programs for SGLang, NVIDIA kernels for TRT-LLM, AMD kernel constraints for ATOM and Infera, Kubernetes for llm-d.</li>
+    <li><b>They are converging on one wire format.</b> Almost every component now emits or consumes vLLM-style <code class="inl">BlockStored/BlockRemoved</code> events, and routers recompute their own hashes from token IDs.</li>
+  </ul>
+  <ul class="ko">
+    <li><b>엔진은 prefix 인덱스에서 갈린다.</b> vLLM·TokenSpeed·ATOM은 체인 블록 해시의 평면 맵을 쓰고, SGLang은 토큰 radix tree를 쓴다. TRT-LLM은 trie(V1)를 쓰다가 SHA-256 radix tree(V2)로 옮겨 갔다.</li>
+    <li><b>게이트웨이는 KV 정보의 출처에서 갈린다.</b> 자기 라우팅 기록으로 추정하는 방식(approximate tree)과 엔진의 KV 이벤트로 상태를 재구성하는 방식이 있으며, 흐름은 분명히 이벤트 쪽이다.</li>
+    <li><b>차이는 처음 겨냥한 워크로드와 주인이 달라서 생겼다.</b> vLLM은 OS 페이징, SGLang은 LM 프로그램, TRT-LLM은 NVIDIA 커널, ATOM과 Infera는 AMD 커널 제약, llm-d는 Kubernetes에서 출발했다.</li>
+    <li><b>와이어 포맷은 하나로 수렴하고 있다.</b> 거의 모든 컴포넌트가 vLLM 형식의 <code class="inl">BlockStored/BlockRemoved</code> 이벤트를 내거나 받으며, 라우터는 토큰 ID로 해시를 직접 다시 계산한다.</li>
+  </ul>
+</div>
+
+<div class="grid3">
+  <div class="mini"><h4><span class="en">prefix cache</span><span class="ko">prefix 캐시</span></h4><p><span class="en">Reusing KV of an already-computed prompt prefix instead of re-running prefill on it.</span><span class="ko">이미 계산한 프롬프트 앞부분의 KV를 재사용해 그 부분의 prefill을 생략하는 기법이다.</span></p></div>
+  <div class="mini"><h4><span class="en">chained block hash</span><span class="ko">체인 블록 해시</span></h4><p><span class="en">hash(parent hash, block tokens, extras). One hash names the whole prefix up to that block.</span><span class="ko">hash(부모 해시, 블록 토큰, 부가 키) 형태다. 해시 하나가 그 블록까지의 prefix 전체를 가리킨다.</span></p></div>
+  <div class="mini"><h4>radix tree</h4><p><span class="en">A tree whose edges are token runs. Shared prefixes share nodes; a partial match splits a node.</span><span class="ko">간선이 토큰 묶음인 트리다. 공통 prefix는 노드를 공유하고, 부분 일치가 나면 노드를 쪼갠다.</span></p></div>
+  <div class="mini"><h4><span class="en">KV events</span><span class="ko">KV 이벤트</span></h4><p><span class="en">The engine's stream of "block stored / removed" messages (ZMQ or gRPC) that routers subscribe to.</span><span class="ko">엔진이 "블록 저장/삭제"를 알리는 메시지 스트림(ZMQ 또는 gRPC)이며, 라우터가 이를 구독한다.</span></p></div>
+  <div class="mini"><h4><span class="en">approximate vs precise routing</span><span class="ko">approximate vs precise 라우팅</span></h4><p><span class="en">Guessing cache contents from past routing decisions vs rebuilding them from KV events.</span><span class="ko">과거 라우팅 결정으로 캐시 내용을 추정하느냐, KV 이벤트로 재구성하느냐의 차이다.</span></p></div>
+  <div class="mini"><h4><span class="en">P/D disaggregation</span><span class="ko">P/D 분리</span></h4><p><span class="en">Running prefill and decode on different workers and shipping KV between them (NIXL, Mooncake, MoRI-IO).</span><span class="ko">prefill과 decode를 다른 워커에서 돌리고 KV를 그 사이로 전송하는 구성이다(NIXL, Mooncake, MoRI-IO).</span></p></div>
+</div>
+
+<section id="s1">
+<h2><span class="num">1</span><span><span class="en">The map: two layers, one wire format</span><span class="ko">지도: 두 개의 층과 하나의 와이어 포맷</span></span></h2>
+<p><span class="en">The eleven names sit on two layers. Engines own GPU memory and the KV blocks in it. Gateways own no KV at all, yet they must guess or learn which replica holds which prefix. The arrows between the layers (requests down, KV events up) are where most of the design differences show up.</span>
+<span class="ko">11개 이름은 두 층에 나뉘어 있다. 엔진은 GPU 메모리와 그 안의 KV 블록을 소유한다. 게이트웨이는 KV를 하나도 갖지 않지만, 어느 replica가 어떤 prefix를 들고 있는지 추정하거나 알아내야 한다. 두 층 사이의 화살표(아래로 요청, 위로 KV 이벤트)에서 설계 차이가 대부분 드러난다.</span></p>
+
+<svg class="fig" viewBox="0 0 760 392" role="img" aria-label="Gateway layer and engine layer">
+  <style>
+    .lay{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+    .lbl{font:600 12px -apple-system,sans-serif;fill:var(--muted)}
+    .nm{font:700 13px -apple-system,sans-serif}
+    .sb{font:11px -apple-system,sans-serif;fill:var(--muted)}
+    .nv{fill:var(--green-bg);stroke:var(--green-bd)} .nvt{fill:var(--green-ink)}
+    .amd{fill:var(--red-bg);stroke:var(--red-bd)} .amdt{fill:var(--coral-ink)}
+    .com{fill:var(--blue-bg);stroke:var(--blue-bd)} .comt{fill:var(--blue-ink)}
+    .ls{fill:var(--purple-bg);stroke:var(--purple-bd)} .lst{fill:var(--purple-ink)}
+    .ar{stroke:var(--muted);stroke-width:1.6;fill:none}
+  </style>
+  <defs><marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--muted)"/></marker></defs>
+  <rect x="10" y="8" width="740" height="34" rx="8" class="lay"/>
+  <text x="380" y="30" text-anchor="middle" class="lbl">clients · coding agents · OpenAI / Anthropic API · (K8s Gateway API / Envoy)</text>
+  <rect x="10" y="58" width="740" height="112" rx="12" class="lay"/>
+  <text x="22" y="78" class="lbl">GATEWAY / ROUTER LAYER  (no KV of its own)</text>
+  <rect x="24" y="92" width="132" height="62" rx="9" class="nv"/><text x="90" y="116" text-anchor="middle" class="nm nvt">Dynamo</text><text x="90" y="134" text-anchor="middle" class="sb">Rust router + planner</text><text x="90" y="148" text-anchor="middle" class="sb">full framework</text>
+  <rect x="170" y="92" width="132" height="62" rx="9" class="com"/><text x="236" y="116" text-anchor="middle" class="nm comt">llm-d router</text><text x="236" y="134" text-anchor="middle" class="sb">Go EPP (ext-proc)</text><text x="236" y="148" text-anchor="middle" class="sb">K8s-native</text>
+  <rect x="316" y="92" width="132" height="62" rx="9" class="amd"/><text x="382" y="116" text-anchor="middle" class="nm amdt">AMD Infera</text><text x="382" y="134" text-anchor="middle" class="sb">Python (+Rust) router</text><text x="382" y="148" text-anchor="middle" class="sb">full framework</text>
+  <rect x="462" y="92" width="132" height="62" rx="9" class="ls"/><text x="528" y="116" text-anchor="middle" class="nm lst">SMG</text><text x="528" y="134" text-anchor="middle" class="sb">Rust gateway</text><text x="528" y="148" text-anchor="middle" class="sb">multi-engine, multi-model</text>
+  <rect x="608" y="92" width="132" height="62" rx="9" class="com"/><text x="674" y="116" text-anchor="middle" class="nm comt">SGLang Router</text><text x="674" y="134" text-anchor="middle" class="sb">slim Rust router</text><text x="674" y="148" text-anchor="middle" class="sb">SGLang only</text>
+  <line x1="300" y1="176" x2="300" y2="224" class="ar" marker-end="url(#ah1)"/><text x="292" y="204" text-anchor="end" class="sb">requests (HTTP / gRPC) ↓</text>
+  <line x1="460" y1="224" x2="460" y2="176" class="ar" marker-end="url(#ah1)"/><text x="468" y="204" class="sb">↑ KV events BlockStored / BlockRemoved (ZMQ / gRPC)</text>
+  <rect x="160" y="228" width="440" height="26" rx="13" class="nv" stroke-dasharray="5 4"/>
+  <text x="380" y="246" text-anchor="middle" class="sb">OpenEngine: a gRPC contract between the two layers (experimental, NVIDIA)</text>
+  <rect x="10" y="264" width="740" height="104" rx="12" class="lay"/>
+  <text x="22" y="284" class="lbl">ENGINE LAYER  (owns GPU memory and KV blocks)</text>
+  <rect x="24" y="296" width="132" height="58" rx="9" class="com"/><text x="90" y="320" text-anchor="middle" class="nm comt">vLLM</text><text x="90" y="338" text-anchor="middle" class="sb">hash-block map</text>
+  <rect x="170" y="296" width="132" height="58" rx="9" class="com"/><text x="236" y="320" text-anchor="middle" class="nm comt">SGLang</text><text x="236" y="338" text-anchor="middle" class="sb">token radix tree</text>
+  <rect x="316" y="296" width="132" height="58" rx="9" class="ls"/><text x="382" y="320" text-anchor="middle" class="nm lst">TokenSpeed</text><text x="382" y="338" text-anchor="middle" class="sb">SHA-256 page chain</text>
+  <rect x="462" y="296" width="132" height="58" rx="9" class="nv"/><text x="528" y="320" text-anchor="middle" class="nm nvt">TensorRT-LLM</text><text x="528" y="338" text-anchor="middle" class="sb">C++ radix (V2)</text>
+  <rect x="608" y="296" width="132" height="58" rx="9" class="amd"/><text x="674" y="320" text-anchor="middle" class="nm amdt">ATOM</text><text x="674" y="338" text-anchor="middle" class="sb">xxhash block map</text>
+  <rect x="150" y="377" width="12" height="10" class="nv"/><text x="167" y="386" class="sb">NVIDIA</text>
+  <rect x="230" y="377" width="12" height="10" class="amd"/><text x="247" y="386" class="sb">AMD</text>
+  <rect x="300" y="377" width="12" height="10" class="com"/><text x="317" y="386" class="sb">open community (vLLM / SGLang / llm-d)</text>
+  <rect x="540" y="377" width="12" height="10" class="ls"/><text x="557" y="386" class="sb">LightSeek Foundation</text>
+</svg>
+<p class="figcap"><span class="en">Fig. 1 — Where the eleven projects sit. Colors are by owner. Built from the pinned code of each repo.</span><span class="ko">그림 1. 11개 프로젝트의 위치를 소유 주체별 색으로 나타냈다. 각 레포의 고정 SHA 코드를 근거로 그렸다.</span></p>
+
+<div class="tw"><table class="cmp">
+<tr><th><span class="en">Project</span><span class="ko">프로젝트</span></th><th><span class="en">Layer</span><span class="ko">층</span></th><th><span class="en">Owner</span><span class="ko">주체</span></th><th><span class="en">Since</span><span class="ko">시작</span></th><th><span class="en">License</span><span class="ko">라이선스</span></th><th><span class="en">Languages (GitHub bytes)</span><span class="ko">언어 (GitHub 바이트)</span></th><th><span class="en">Latest</span><span class="ko">최신</span></th></tr>
+<tr><td>vLLM</td><td><span class="pill p-com">engine</span></td><td>UC Berkeley Sky → PyTorch Foundation</td><td>2023-02</td><td>Apache-2.0</td><td>Python 86 · Rust 7 · CUDA/C++ 6 %</td><td>v0.35.0 (12-08)</td></tr>
+<tr><td>SGLang</td><td><span class="pill p-com">engine</span></td><td>sgl-project (LMSYS)</td><td>2024-01</td><td>Apache-2.0</td><td>Python 86 · Rust 8 · CUDA 5 %</td><td>v1.0.0 (12-04)</td></tr>
+<tr><td>TokenSpeed</td><td><span class="pill p-ls">engine</span></td><td>LightSeek Foundation</td><td>2026-05</td><td>MIT</td><td>Python 83 · Rust 9 · C++ 7 %</td><td>v0.1.1 (10-06)</td></tr>
+<tr><td>TensorRT-LLM</td><td><span class="pill p-nv">engine</span></td><td>NVIDIA</td><td>2023-08</td><td>Apache-2.0</td><td>Python 81 · C++ 11 · CUDA 6 %</td><td>v1.3.0 (11-20), v1.4.0rc7</td></tr>
+<tr><td>ATOM</td><td><span class="pill p-amd">engine + plugin</span></td><td>AMD</td><td>2025-08</td><td>MIT</td><td>Python ~610K lines · Rust 137K (ATOMesh)</td><td>v0.1.12 (12-14)</td></tr>
+<tr><td>OpenEngine</td><td><span class="pill p-nv">protocol</span></td><td>NVIDIA (ai-dynamo org)</td><td>2026-07</td><td>Apache-2.0</td><td>~730 lines of .proto</td><td>v0.2.0 (experimental)</td></tr>
+<tr><td>Dynamo</td><td><span class="pill p-nv">framework + router</span></td><td>NVIDIA</td><td>2025-03</td><td>Apache-2.0</td><td>Rust 47 · Python 39 · Go 14 %</td><td>v1.7.1 (12-04)</td></tr>
+<tr><td>llm-d</td><td><span class="pill p-com">K8s stack + router</span></td><td>Red Hat · Google · IBM · CoreWeave · NVIDIA (CNCF Sandbox)</td><td>2025-05</td><td>Apache-2.0</td><td>Go ~97 % (llm-d-router)</td><td>v1.1.0 (12-07)</td></tr>
+<tr><td>AMD Infera</td><td><span class="pill p-amd">framework + router</span></td><td>AMD</td><td>2026-07</td><td>MIT</td><td>Python 85 · Rust 9 %</td><td>v0.3.4 (12-09)</td></tr>
+<tr><td>SMG</td><td><span class="pill p-ls">gateway</span></td><td>LightSeek Foundation</td><td>2025-11</td><td>Apache-2.0</td><td>Rust 90 · Python 9 %</td><td>v1.17.1 (12-17)</td></tr>
+<tr><td>SGLang Router</td><td><span class="pill p-com">per-engine router</span></td><td>sgl-project</td><td><span class="en">2026-05 (rewrite)</span><span class="ko">2026-05 (재작성)</span></td><td>Apache-2.0</td><td>Rust ~95 %</td><td>0.1.0 (11-18)</td></tr>
+</table></div>
+<p class="muted"><span class="en">Dates are 2026 unless shown otherwise. Language shares are raw GitHub byte counts (Triton kernels count as Python), so treat them as rough.</span><span class="ko">별도 표기가 없는 날짜는 2026년이다. 언어 비율은 GitHub 바이트 집계 그대로라서(Triton 커널은 Python으로 잡힌다) 대략적인 값으로만 봐야 한다.</span></p>
+
+<div class="callout c-amber">
+  <span class="tag"><span class="en">two surprises in the list</span><span class="ko">목록에 숨어 있던 두 가지</span></span>
+  <p><span class="en"><b>OpenEngine is not an engine.</b> The repo contains protobuf files, docs and generated Rust bindings, with no scheduler and no KV code. It standardizes the engine↔framework contract: generation, health, load, LoRA, the P/D handoff (<code class="inl">KvSessionRef</code>, <code class="inl">PrefillReady</code>) and KV events. It also states explicitly that it does not standardize "scheduler or radix-cache internals". TRT-LLM main already ships an experimental OpenEngine server (<code class="inl">trtllm-serve --grpc --grpc-protocol openengine</code>).</span>
+  <span class="ko"><b>OpenEngine은 엔진이 아니다.</b> 레포에는 protobuf 파일, 문서, 생성된 Rust 바인딩만 있고 스케줄러나 KV 코드는 없다. 엔진과 프레임워크 사이의 계약, 즉 생성·헬스·부하·LoRA·P/D 인계(<code class="inl">KvSessionRef</code>, <code class="inl">PrefillReady</code>)·KV 이벤트를 표준화한다. "scheduler or radix-cache internals"는 표준화하지 않는다고 명시한다. TRT-LLM main에는 이미 실험적인 OpenEngine 서버가 들어 있다(<code class="inl">trtllm-serve --grpc --grpc-protocol openengine</code>).</span></p>
+  <p><span class="en"><b>"SGLang Router" means two codebases.</b> The original <code class="inl">sgl-router</code> was renamed <code class="inl">sgl-model-gateway</code> and spun out as SMG. The <code class="inl">sgl-router/</code> in SGLang today is a new slim router written from scratch, and SGLang deleted the old gateway in Nov 2026 (<a class="src" href="https://github.com/sgl-project/sglang/pull/50732">#50732</a>). See §5.</span>
+  <span class="ko"><b>"SGLang Router"는 서로 다른 두 코드베이스를 가리킨다.</b> 원래의 <code class="inl">sgl-router</code>는 <code class="inl">sgl-model-gateway</code>로 이름이 바뀐 뒤 SMG로 분리되었다. 지금 SGLang 안의 <code class="inl">sgl-router/</code>는 새로 작성한 경량 라우터이며, SGLang은 2026년 11월에 옛 게이트웨이를 삭제했다(<a class="src" href="https://github.com/sgl-project/sglang/pull/50732">#50732</a>). 자세한 내용은 5장에서 다룬다.</span></p>
+</div>
+</section>
+
+<section id="s2">
+<h2><span class="num">2</span><span><span class="en">Engines: how the code is laid out</span><span class="ko">엔진: 코드는 어떻게 나뉘어 있나</span></span></h2>
+<p><span class="en">All five engines share a skeleton: a frontend that tokenizes, a scheduler that builds a batch every step, and GPU workers that run the forward. They differ in three things: where the process boundaries are, which language the control loop runs in, and how much of the next step is prepared while the GPU is still busy.</span>
+<span class="ko">다섯 엔진은 뼈대가 같다. 토크나이즈하는 프론트엔드, 매 스텝 배치를 만드는 스케줄러, forward를 돌리는 GPU 워커로 구성된다. 차이는 세 가지다. 프로세스 경계를 어디에 두는지, 제어 루프를 어느 언어로 돌리는지, GPU가 일하는 동안 다음 스텝을 얼마나 미리 준비하는지가 다르다.</span></p>
+
+<div class="tw"><table class="cmp">
+<tr><th></th><th><span class="en">Process split</span><span class="ko">프로세스 구성</span></th><th><span class="en">Control loop</span><span class="ko">제어 루프</span></th><th><span class="en">Scheduler model</span><span class="ko">스케줄러 모델</span></th><th><span class="en">CPU/GPU overlap</span><span class="ko">CPU/GPU 겹치기</span></th></tr>
+<tr><td>vLLM</td><td><span class="en">API server ↔ EngineCore (ZMQ + msgpack) → workers via shared-memory broadcast; separate DP coordinator</span><span class="ko">API 서버 ↔ EngineCore(ZMQ + msgpack) → 공유 메모리 브로드캐스트로 워커 호출, DP 코디네이터 별도 프로세스</span></td><td><span class="en">Python (experimental Rust frontend)</span><span class="ko">Python (실험적 Rust 프론트엔드)</span></td><td><span class="en">one token budget, no prefill/decode phases; recompute preemption</span><span class="ko">토큰 예산 하나, prefill/decode 구분 없음, 재계산 방식 선점</span></td><td><span class="en">async scheduling on by default (depth 2)</span><span class="ko">async scheduling 기본 활성(깊이 2)</span></td></tr>
+<tr><td>SGLang</td><td><span class="en">TokenizerManager ↔ Scheduler ↔ DetokenizerManager, three processes over ZMQ</span><span class="ko">TokenizerManager ↔ Scheduler ↔ DetokenizerManager 세 프로세스를 ZMQ로 연결</span></td><td>Python (<span class="en">Rust radix TreeCore</span><span class="ko">radix TreeCore는 Rust</span>)</td><td><span class="en">prefill admission + ranker; default <code class="inl">fcfs</code>, LPM / DFS-weight opt-in</span><span class="ko">prefill admission + ranker, 기본 <code class="inl">fcfs</code>, LPM·DFS-weight는 선택</span></td><td><span class="en">overlap loop runs one batch ahead (<code class="inl">FutureMap</code>)</span><span class="ko">overlap 루프가 한 배치 앞서 실행(<code class="inl">FutureMap</code>)</span></td></tr>
+<tr><td>TokenSpeed</td><td><span class="en">no tokenizer process: the Rust SMG gateway tokenizes; one <code class="inl">ts-host</code> process per rank with three threads</span><span class="ko">토크나이저 프로세스가 없고 Rust SMG 게이트웨이가 토크나이즈한다. rank마다 스레드 3개짜리 <code class="inl">ts-host</code> 프로세스 하나</span></td><td><span class="en">Rust event loop + C++ scheduler FSM; Python only on the forward thread</span><span class="ko">Rust 이벤트 루프 + C++ 스케줄러 FSM, Python은 forward 스레드에만</span></td><td><span class="en">15-state request FSM; FIFO or short-prefill-first</span><span class="ko">요청 상태 15개짜리 FSM, FIFO 또는 short-prefill-first</span></td><td><span class="en">configurable <code class="inl">in_flight_depth</code></span><span class="ko"><code class="inl">in_flight_depth</code>로 조절</span></td></tr>
+<tr><td>TensorRT-LLM</td><td><span class="en">LLM API → executor proxy (ZMQ IPC) → MPI / Ray / RPC workers running <code class="inl">PyExecutor</code></span><span class="ko">LLM API → executor proxy(ZMQ IPC) → <code class="inl">PyExecutor</code>를 돌리는 MPI·Ray·RPC 워커</span></td><td><span class="en">Python loop; KV manager, kernels and transceiver in C++</span><span class="ko">Python 루프, KV 매니저·커널·transceiver는 C++</span></td><td><span class="en">V2: one Python loop for capacity + token budget. V1: C++ Capacity + MicroBatch schedulers</span><span class="ko">V2는 용량과 토큰 예산을 한 Python 루프에서 처리하고, V1은 C++ Capacity + MicroBatch 스케줄러를 쓴다</span></td><td><span class="en"><code class="inl">_executor_loop_overlap</code> variant</span><span class="ko"><code class="inl">_executor_loop_overlap</code> 변형</span></td></tr>
+<tr><td>ATOM</td><td><span class="en">frontend → ZMQ ROUTER → one EngineCore per DP rank → shared-memory broadcast to TP workers</span><span class="ko">프론트엔드 → ZMQ ROUTER → DP rank마다 EngineCore 하나 → TP 워커에 공유 메모리 브로드캐스트</span></td><td>Python</td><td><span class="en">prefill-first by default; mixed prefill/decode is opt-in (DeepSeek V4 only)</span><span class="ko">기본은 prefill 우선, prefill/decode 혼합은 선택(DeepSeek V4 한정)</span></td><td><span class="en">or runs as a vLLM / SGLang plugin, where the host engine schedules</span><span class="ko">vLLM·SGLang 플러그인으로도 동작하며, 이때는 호스트 엔진이 스케줄한다</span></td></tr>
+</table></div>
+
+<h3><span class="en">One step, in each engine's own code</span><span class="ko">각 엔진 코드로 본 한 스텝</span></h3>
+<ol class="flow">
+  <li><b>vLLM</b> <span class="en">— <code>EngineCore.step</code> schedules, launches the forward without blocking, builds the grammar bitmask during the forward, then samples and updates.</span><span class="ko">: <code>EngineCore.step</code>이 스케줄하고, forward를 비동기로 띄우고, forward 중에 grammar bitmask를 만든 뒤 샘플링과 갱신을 한다.</span>
+  <a class="pl" href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/vllm/v1/engine/core.py#L706-L735">core.py#L706-L735</a> · <a class="pl" href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/vllm/v1/core/sched/scheduler.py#L809-L820">scheduler.py#L809-L820</a>
+<pre>scheduler_output = self.scheduler.schedule(self._should_throttle_prefills())
+future = self.model_executor.execute_model(scheduler_output, non_block=True)
+grammar_output = self.scheduler.get_grammar_bitmask(scheduler_output)
+...  model_output = self.model_executor.sample_tokens(grammar_output)
+engine_core_outputs = self.scheduler.update_from_output(scheduler_output, model_output)</pre></li>
+  <li><b>SGLang</b> <span class="en">— the overlap loop launches batch N, pushes it to <code>inflight_steps</code>, and only then processes batch N-1's result.</span><span class="ko">: overlap 루프가 배치 N을 띄워 <code>inflight_steps</code>에 넣은 다음에야 배치 N-1의 결과를 처리한다.</span>
+  <a class="pl" href="https://github.com/sgl-project/sglang/blob/adda3cac780823613a2cc06d548063242a81ca63/python/sglang/srt/managers/scheduler.py#L2493-L2553">scheduler.py#L2493-L2553</a> · <a class="pl" href="https://github.com/sgl-project/sglang/blob/adda3cac780823613a2cc06d548063242a81ca63/python/sglang/srt/managers/overlap_utils.py#L320-L345">overlap_utils.py#L320-L345</a></li>
+  <li><b>TokenSpeed</b> <span class="en">— a Rust <code>EventLoop</code> round calls the C++ <code>Scheduler::NextExecutionPlan</code> over FFI. Request state is a <code>std::variant</code>, and resources live inside the state, so a retracted request cannot keep a page another request now owns.</span><span class="ko">: Rust <code>EventLoop</code>가 라운드마다 FFI로 C++ <code>Scheduler::NextExecutionPlan</code>을 호출한다. 요청 상태가 <code>std::variant</code>이고 자원이 상태 안에 들어 있어서, 철회된 요청이 이미 다른 요청 소유가 된 페이지를 계속 쥐고 있을 수 없다.</span>
+  <a class="pl" href="https://github.com/lightseekorg/tokenspeed/blob/1120bbb06422b07fe625958d254cead66214b7d9/tokenspeed-engine/crates/ts-control/src/event_loop.rs#L21-L30">event_loop.rs#L21-L30</a> · <a class="pl" href="https://github.com/lightseekorg/tokenspeed/blob/1120bbb06422b07fe625958d254cead66214b7d9/tokenspeed-scheduler/csrc/fsm/states.h#L34-L36">states.h#L34-L36</a>
+<pre>using State = std::variant&lt;Bootstrapping, Submitted, Prefetching, PeerLooking, Prefilling, RemotePrefilling,
+                           PrefillAwaitingResult, PrefillAwaitingDestination, PrefillDone, Decoding, PdTransferring,
+                           Retracted, Restoring, Finishing, Finished&gt;;</pre></li>
+  <li><b>TensorRT-LLM</b> <span class="en">— <code>PyExecutor._executor_loop</code> (a 17K-line file) runs schedule → <code>prepare_resources</code> (KV allocation) → forward → sample → update → send KV for disagg → respond. With KV manager V2 the scheduler is <code>KVCacheV2Scheduler</code>, which "merges capacity checking … and token budget assignment into one unified loop".</span><span class="ko">: <code>PyExecutor._executor_loop</code>(1.7만 줄 파일)가 스케줄 → <code>prepare_resources</code>(KV 할당) → forward → 샘플링 → 갱신 → disagg용 KV 송신 → 응답 순서로 돈다. KV 매니저 V2를 쓰면 스케줄러는 <code>KVCacheV2Scheduler</code>이며, 용량 검사와 토큰 예산 배정을 루프 하나로 합쳤다.</span>
+  <a class="pl" href="https://github.com/NVIDIA/TensorRT-LLM/blob/0c33a133847d56974ea8f55d7586b90ce09d51f2/tensorrt_llm/_torch/pyexecutor/py_executor.py#L8815">py_executor.py#L8815</a> · <a class="pl" href="https://github.com/NVIDIA/TensorRT-LLM/blob/0c33a133847d56974ea8f55d7586b90ce09d51f2/tensorrt_llm/_torch/pyexecutor/scheduler/scheduler_v2.py#L252-L257">scheduler_v2.py#L252-L257</a></li>
+  <li><b>ATOM</b> <span class="en">— <code>EngineCore</code> calls <code>scheduler.schedule()</code>, then broadcasts <code>forward</code> to TP workers over AITER's shared-memory queue and waits for rank 0's reply.</span><span class="ko">: <code>EngineCore</code>가 <code>scheduler.schedule()</code>을 호출하고, AITER의 공유 메모리 큐로 TP 워커들에 <code>forward</code>를 브로드캐스트한 뒤 rank 0의 응답을 기다린다.</span>
+  <a class="pl" href="https://github.com/ROCm/ATOM/blob/43abdb4a1b1350409ed9dc6dc7843681541e5035/atom/model_engine/engine_core.py#L802-L876">engine_core.py#L802-L876</a> · <a class="pl" href="https://github.com/ROCm/ATOM/blob/43abdb4a1b1350409ed9dc6dc7843681541e5035/atom/model_engine/async_proc.py#L1010-L1025">async_proc.py#L1010-L1025</a></li>
+</ol>
+
+<div class="callout c-teal">
+  <span class="tag"><span class="en">pattern</span><span class="ko">패턴</span></span>
+  <p><span class="en">The control plane is leaving Python, but not uniformly. TokenSpeed moved its event loop to Rust and its scheduler to C++ to escape the GIL (its RFC 0002 explicitly makes no speed claim). vLLM has an experimental Rust frontend, and SGLang's radix tree core is Rust by default. TRT-LLM went the other way for the scheduler: V2's scheduler is pure Python, while the KV manager moved from Python into C++. In each case the language follows where the team expects to iterate most.</span>
+  <span class="ko">제어 평면이 Python을 떠나고 있지만 방향이 하나는 아니다. TokenSpeed는 GIL을 피하려고 이벤트 루프를 Rust로, 스케줄러를 C++로 옮겼다(RFC 0002는 속도 향상을 주장하지 않는다고 명시한다). vLLM은 실험적 Rust 프론트엔드를 두었고, SGLang의 radix tree 코어는 기본값이 Rust다. TRT-LLM은 스케줄러에서 반대로 갔다. V2 스케줄러는 순수 Python이고, KV 매니저는 Python에서 C++로 옮겼다. 어느 경우든 팀이 가장 자주 고칠 곳에 맞춰 언어를 고른 결과다.</span></p>
+</div>
+</section>
+
+<section id="s3">
+<h2><span class="num">3</span><span><span class="en">Engines: KV cache management, side by side</span><span class="ko">엔진: KV 캐시 관리를 나란히 놓고 보기</span></span></h2>
+<p><span class="en">Every engine has the same three jobs: give out fixed-size pages of KV memory, find the longest already-computed prefix of a new request, and decide what to throw away when memory runs out. The real fork is in the second job, the <b>prefix index</b>. One camp names each block by a chained hash and keeps a flat map. The other keeps a tree of token runs.</span>
+<span class="ko">모든 엔진의 일은 같은 세 가지다. KV 메모리를 고정 크기 페이지로 나눠 주고, 새 요청에서 이미 계산된 가장 긴 prefix를 찾고, 메모리가 모자라면 무엇을 버릴지 정한다. 실제 갈림길은 두 번째 일인 <b>prefix 인덱스</b>에 있다. 한쪽은 블록마다 체인 해시로 이름을 붙여 평면 맵에 넣고, 다른 쪽은 토큰 묶음으로 된 트리를 유지한다.</span></p>
+
+<svg class="fig" viewBox="0 0 760 270" role="img" aria-label="Hash-chain map vs radix tree">
+  <style>
+    .bx{fill:var(--card);stroke:var(--line);stroke-width:1.4}
+    .h1{fill:var(--blue-bg);stroke:var(--blue-bd)} .h2{fill:var(--green-bg);stroke:var(--green-bd)} .h3{fill:var(--amber-bg);stroke:var(--amber-bd)}
+    .t{font:12px -apple-system,sans-serif;fill:var(--ink)} .s{font:11px -apple-system,sans-serif;fill:var(--muted)}
+    .hd{font:700 13px -apple-system,sans-serif;fill:var(--ink)}
+    .ln{stroke:var(--muted);stroke-width:1.4;fill:none}
+  </style>
+  <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--muted)"/></marker></defs>
+  <text x="18" y="22" class="hd">A. chained hash + flat map  (vLLM · TokenSpeed · ATOM)</text>
+  <rect x="18" y="38" width="88" height="34" rx="6" class="h1"/><text x="62" y="60" text-anchor="middle" class="t">blk0 tokens</text>
+  <rect x="128" y="38" width="88" height="34" rx="6" class="h2"/><text x="172" y="60" text-anchor="middle" class="t">blk1 tokens</text>
+  <rect x="238" y="38" width="88" height="34" rx="6" class="h3"/><text x="282" y="60" text-anchor="middle" class="t">blk2 tokens</text>
+  <line x1="106" y1="55" x2="126" y2="55" class="ln" marker-end="url(#ah2)"/><line x1="216" y1="55" x2="236" y2="55" class="ln" marker-end="url(#ah2)"/>
+  <text x="18" y="92" class="s">h0 = H(∅, blk0) → h1 = H(h0, blk1) → h2 = H(h1, blk2)</text>
+  <rect x="18" y="104" width="308" height="92" rx="8" class="bx"/>
+  <text x="30" y="124" class="s">hash → block id   (one dict, O(1) per block)</text>
+  <text x="30" y="146" class="t">h0 → #17    h1 → #4    h2 → #91</text>
+  <text x="30" y="168" class="t">h1' → #33   (another request's blk1)</text>
+  <text x="30" y="188" class="s">lookup: walk h0, h1, h2 … stop at first miss</text>
+  <text x="18" y="222" class="s">match unit = 1 block (vLLM default 64 tokens, ATOM 16)</text>
+  <text x="18" y="240" class="s">free blocks keep their hash until reused (lazy eviction)</text>
+
+  <text x="400" y="22" class="hd">B. radix tree of token runs  (SGLang · TRT-LLM)</text>
+  <rect x="520" y="38" width="80" height="30" rx="6" class="bx"/><text x="560" y="58" text-anchor="middle" class="t">root</text>
+  <rect x="430" y="100" width="130" height="34" rx="6" class="h1"/><text x="495" y="122" text-anchor="middle" class="t">"You are a coding…"</text>
+  <rect x="590" y="100" width="130" height="34" rx="6" class="h2"/><text x="655" y="122" text-anchor="middle" class="t">"Translate …"</text>
+  <rect x="400" y="168" width="110" height="34" rx="6" class="h3"/><text x="455" y="190" text-anchor="middle" class="t">"…repo A"</text>
+  <rect x="525" y="168" width="110" height="34" rx="6" class="h3"/><text x="580" y="190" text-anchor="middle" class="t">"…repo B"</text>
+  <path d="M560,68 L495,98" class="ln" marker-end="url(#ah2)"/><path d="M560,68 L655,98" class="ln" marker-end="url(#ah2)"/>
+  <path d="M495,134 L455,166" class="ln" marker-end="url(#ah2)"/><path d="M495,134 L580,166" class="ln" marker-end="url(#ah2)"/>
+  <text x="400" y="228" class="s">partial match splits a node → token-level reuse (page_size 1)</text>
+  <text x="400" y="246" class="s">evict leaves first (LRU heap); lock_ref protects in-use paths</text>
+</svg>
+<p class="figcap"><span class="en">Fig. 2 — The two families of prefix index. Drawn from vLLM <code>kv_cache_utils.py</code>, SGLang <code>radix_cache.py</code>, TRT-LLM <code>blockRadixTree.h</code> at the pinned SHAs.</span><span class="ko">그림 2. prefix 인덱스의 두 계열이다. 고정 SHA의 vLLM <code>kv_cache_utils.py</code>, SGLang <code>radix_cache.py</code>, TRT-LLM <code>blockRadixTree.h</code>를 근거로 그렸다.</span></p>
+
+<div class="tw"><table class="cmp">
+<tr><th></th><th>vLLM</th><th>SGLang</th><th>TokenSpeed</th><th>TensorRT-LLM</th><th>ATOM</th></tr>
+<tr><td><span class="en">Prefix index</span><span class="ko">prefix 인덱스</span></td><td><span class="en">flat map: block hash → block</span><span class="ko">평면 맵: 블록 해시 → 블록</span></td><td><span class="en">token radix tree (<code class="inl">UnifiedRadixCache</code>, Rust core)</span><span class="ko">토큰 radix tree (<code class="inl">UnifiedRadixCache</code>, Rust 코어)</span></td><td><span class="en">flat SHA-256 page-hash index + partial-page tails</span><span class="ko">SHA-256 페이지 해시 평면 인덱스 + 부분 페이지 tail</span></td><td><span class="en">V1: trie keyed by block tokens. V2 (default): tree keyed by SHA-256 chain</span><span class="ko">V1은 블록 토큰 키의 trie, V2(기본)는 SHA-256 체인 키의 트리</span></td><td><span class="en">flat map (nano-vllm lineage)</span><span class="ko">평면 맵 (nano-vllm 계보)</span></td></tr>
+<tr><td><span class="en">Hash</span><span class="ko">해시</span></td><td><span class="en">sha256 over pickle by default (xxhash, CBOR variants)</span><span class="ko">기본 sha256(pickle 직렬화), xxhash·CBOR 변형 선택</span></td><td><span class="en">none for lookup; per-page SHA-256 only for events and storage</span><span class="ko">조회에는 해시를 쓰지 않음, 이벤트·스토리지용 페이지 SHA-256만</span></td><td>SHA-256 (C++)</td><td><span class="en">V1: token compare. V2: SHA-256, "do NOT substitute a non-cryptographic hash"</span><span class="ko">V1은 토큰 비교, V2는 SHA-256이며 비암호 해시로 바꾸지 말라고 명시</span></td><td><span class="en">xxhash64 + token-bytes collision check</span><span class="ko">xxhash64 + 토큰 바이트 충돌 검사</span></td></tr>
+<tr><td><span class="en">Match unit</span><span class="ko">매칭 단위</span></td><td><span class="en">block (default 64) or finer <code class="inl">prefix_match_unit</code></span><span class="ko">블록(기본 64) 또는 더 잘게 <code class="inl">prefix_match_unit</code></span></td><td><span class="en">token (page 1) or page</span><span class="ko">토큰(page 1) 또는 페이지</span></td><td><span class="en">page + shared partial tails</span><span class="ko">페이지 + 공유 부분 tail</span></td><td><span class="en">block + partial reuse (V2 always copies the tail)</span><span class="ko">블록 + 부분 재사용(V2는 tail을 항상 복사)</span></td><td><span class="en">block (16; 256 for DeepSeek V4)</span><span class="ko">블록(16, DeepSeek V4는 256)</span></td></tr>
+<tr><td><span class="en">Eviction</span><span class="ko">축출</span></td><td><span class="en">LRU free queue, lazy (on reallocation)</span><span class="ko">LRU free queue, 재할당 시점에 지연 축출</span></td><td><span class="en">leaf heap; LRU default, also LFU, SLRU, priority, TLRU …</span><span class="ko">leaf 힙, 기본 LRU, LFU·SLRU·priority·TLRU 등 선택</span></td><td><span class="en">LRU or GDS (cost-aware, device + host jointly)</span><span class="ko">LRU 또는 GDS(비용 인지, device와 host 동시 관리)</span></td><td><span class="en">priority 0–100 × LRU, per-token-range priority with expiry</span><span class="ko">우선순위 0–100 × LRU, 토큰 구간별 우선순위와 만료</span></td><td><span class="en">lazy LRU, vacant-first, optional SLRU</span><span class="ko">지연 LRU, 빈 블록 우선, SLRU 선택</span></td></tr>
+<tr><td><span class="en">Hybrid models (SWA, Mamba)</span><span class="ko">하이브리드 (SWA, Mamba)</span></td><td><span class="en">one pool, per-layer <code class="inl">ManagerConfig</code>, KV cache groups, fixed-point hit across groups</span><span class="ko">풀 하나, 레이어별 <code class="inl">ManagerConfig</code>, KV cache group, 그룹 간 fixed-point 히트</span></td><td><span class="en">one tree, Full/SWA/Mamba components with their own locks</span><span class="ko">트리 하나에 Full·SWA·Mamba 컴포넌트, 각자 lock 보유</span></td><td><span class="en">cache groups (full / sliding / state) over one LCM block pool</span><span class="ko">하나의 LCM 블록 풀 위에 cache group(full·sliding·state)</span></td><td><span class="en">V1: one pool per window, static split. V2: one tree, one page slot per lifecycle</span><span class="ko">V1은 윈도우마다 풀 하나(정적 분할), V2는 트리 하나에 lifecycle마다 페이지 슬롯</span></td><td><span class="en">one global block size; state slots + checkpoints on the side</span><span class="ko">전역 블록 크기 하나, 상태 슬롯과 체크포인트는 별도</span></td></tr>
+<tr><td><span class="en">Tiers / offload</span><span class="ko">계층 / 오프로드</span></td><td><span class="en">via connectors (OffloadingConnector, LMCache, Mooncake …)</span><span class="ko">connector 경유 (OffloadingConnector, LMCache, Mooncake …)</span></td><td><span class="en">HiCache: host + 15 L3 backends</span><span class="ko">HiCache: host + L3 백엔드 15종</span></td><td><span class="en">L1 device, L2 host, L3 Mooncake, peer read, disk</span><span class="ko">L1 device, L2 host, L3 Mooncake, peer 읽기, 디스크</span></td><td><span class="en">GPU → host → disk cascade; <code class="inl">suspend/resume</code> without recompute</span><span class="ko">GPU → host → disk 연쇄, 재계산 없는 <code class="inl">suspend/resume</code></span></td><td>LMCache · Mooncake Store · UMBP</td></tr>
+<tr><td><span class="en">KV events</span><span class="ko">KV 이벤트</span></td><td><span class="en">Stored / Removed / AllCleared, ZMQ PUB with replay</span><span class="ko">Stored·Removed·AllCleared, replay 지원 ZMQ PUB</span></td><td><span class="en">from tree insert / evict</span><span class="ko">트리 insert·evict 시 발생</span></td><td><span class="en">vLLM/Dynamo-style + medium tag</span><span class="ko">vLLM·Dynamo 형식 + medium 태그</span></td><td><span class="en">Stored / Removed / Created / Updated (level, priority)</span><span class="ko">Stored·Removed·Created·Updated(계층, 우선순위)</span></td><td><span class="en">vLLM wire-compatible + <code class="inl">BlockTransferred</code></span><span class="ko">vLLM 와이어 호환 + <code class="inl">BlockTransferred</code></span></td></tr>
+</table></div>
+
+<h3><span class="en">3.1 vLLM: append-only block tables and lazy eviction</span><span class="ko">3.1 vLLM: append-only 블록 테이블과 지연 축출</span></h3>
+<p><span class="en">The stack is <code>Scheduler → KVCacheManager → KVCacheCoordinator → SingleTypeKVCacheManager</code> per group → one shared <code>BlockPool</code>. A block's hash covers its parent hash, its tokens and extra keys (LoRA, multimodal id, <code>cache_salt</code>). Lookup walks hashes from the start and stops at the first miss, because a miss implies every later block misses too.</span>
+<span class="ko">구조는 <code>Scheduler → KVCacheManager → KVCacheCoordinator →</code> 그룹별 <code>SingleTypeKVCacheManager →</code> 공유 <code>BlockPool</code> 하나다. 블록 해시는 부모 해시, 블록 토큰, 부가 키(LoRA, 멀티모달 ID, <code>cache_salt</code>)를 함께 담는다. 조회는 처음부터 해시를 따라가다 첫 미스에서 멈춘다. 체인 해시라서 한 블록이 미스면 그 뒤도 모두 미스이기 때문이다.</span></p>
+<pre>return BlockHash(
+    hash_function((parent_block_hash, curr_block_token_ids_tuple, extra_keys))
+)</pre>
+<p class="muted"><a class="src" href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/vllm/v1/core/kv_cache_utils.py#L746-L776">kv_cache_utils.py#L746-L776</a> · <a class="src" href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/vllm/v1/core/single_type_kv_cache_manager.py#L895-L960">find_longest_cache_hit</a> · <a class="src" href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/vllm/v1/core/block_pool.py#L840-L875">free_blocks</a></p>
+<p><span class="en">Two details explain the rest of the design. vLLM deliberately keeps duplicate blocks rather than deduplicating, "so that block tables are append-only". And freed blocks are split into two tiers: uncached blocks are reused LIFO for GPU locality, while cached blocks go to the back of the queue so they leave in LRU order. Eviction only happens when a slot is handed out again, so a finished request's prefix stays hit-able until memory is actually needed. Preemption simply frees blocks and resets <code>num_computed_tokens</code> to 0, counting on the prefix cache to make recomputation cheap.</span>
+<span class="ko">설계의 나머지는 두 가지 세부로 설명된다. vLLM은 블록 테이블을 append-only로 유지하려고 일부러 중복 블록을 제거하지 않는다. 그리고 해제된 블록을 두 갈래로 나눈다. 캐시되지 않은 블록은 GPU locality를 위해 LIFO로 다시 쓰고, 캐시된 블록은 큐 뒤로 보내 LRU 순서로 빠지게 한다. 축출은 슬롯을 다시 내줄 때만 일어나므로, 끝난 요청의 prefix도 메모리가 실제로 필요해질 때까지 히트할 수 있다. 선점은 블록을 해제하고 <code>num_computed_tokens</code>를 0으로 되돌리는 것이 전부이며, 재계산 비용은 prefix 캐시가 줄여 준다고 본다.</span></p>
+<p><span class="en">Hybrid models get one spec-driven allocator. Each layer returns a <code>ManagerConfig</code> naming its manager class (full, sliding window, Mamba, chunked-local, HiSparse …). Layers with the same table form a KV cache group, all groups share one pool with one page size, and the hit length is a fixed point that every group must accept. KV offload and P/D transfer are not inside the manager. They are plugins behind <code>KVConnectorBase_V1</code>, which has a scheduler-side and a worker-side half, with about 20 in-tree implementations (NIXL, LMCache, Mooncake, OffloadingConnector, MoRI-IO …).</span>
+<span class="ko">하이브리드 모델은 명세 기반 할당기 하나로 처리한다. 레이어마다 자기 매니저 클래스(full, sliding window, Mamba, chunked-local, HiSparse …)를 지정한 <code>ManagerConfig</code>를 반환한다. 같은 블록 테이블을 쓰는 레이어가 KV cache group을 이루고, 모든 그룹이 페이지 크기 하나짜리 풀을 공유하며, 히트 길이는 모든 그룹이 받아들이는 fixed point로 정한다. KV 오프로드와 P/D 전송은 매니저 안에 없다. 스케줄러 쪽과 워커 쪽 절반으로 나뉜 <code>KVConnectorBase_V1</code> 뒤의 플러그인이며, 레포 안 구현이 20개 안팎이다(NIXL, LMCache, Mooncake, OffloadingConnector, MoRI-IO …).</span>
+<a class="src" href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/vllm/v1/core/kv_cache_coordinator.py#L761-L830">kv_cache_coordinator.py#L761-L830</a> · <a class="src" href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/vllm/distributed/kv_transfer/kv_connector/factory.py#L183-L297">connector factory</a></p>
+
+<h3><span class="en">3.2 SGLang: the tree is the cache</span><span class="ko">3.2 SGLang: 트리가 곧 캐시다</span></h3>
+<p><span class="en">SGLang separates two pools. <code>ReqToTokenPool</code> maps each request slot to a row of KV indices, and <code>TokenToKVPoolAllocator</code> hands out KV slots, one token per page by construction. On top of that, the radix tree stores KV indices on its nodes. Matching walks children and <b>splits a node on a partial match</b>, which is what gives token-granular reuse. <code>inc_lock_ref</code> walks to the root so in-use paths can't be evicted, and <code>evict</code> pops leaves from a heap and pushes the parent once it becomes an unlocked leaf.</span>
+<span class="ko">SGLang은 풀을 둘로 나눈다. <code>ReqToTokenPool</code>은 요청 슬롯마다 KV 인덱스 한 줄을 대응시키고, <code>TokenToKVPoolAllocator</code>는 KV 슬롯을 나눠 주는데 구조상 페이지당 토큰이 하나다. 그 위에서 radix tree가 노드에 KV 인덱스를 저장한다. 매칭은 자식을 따라 내려가다 <b>부분 일치가 나면 노드를 쪼갠다</b>. 이것이 토큰 단위 재사용을 가능하게 한다. <code>inc_lock_ref</code>는 루트까지 올라가며 사용 중인 경로를 축출에서 보호하고, <code>evict</code>는 힙에서 leaf를 꺼내 지우다가 부모가 잠금 없는 leaf가 되면 그 부모를 힙에 넣는다.</span></p>
+<pre>self.token_to_kv_pool_allocator.free_segment(x.value, start_pos=0)
+num_evicted += len(x.value)
+self._delete_leaf(x)
+if len(x.parent.children) == 0 and x.parent.lock_ref == 0:
+    heapq.heappush(eviction_heap, (new_priority, x.parent))</pre>
+<p class="muted"><a class="src" href="https://github.com/sgl-project/sglang/blob/adda3cac780823613a2cc06d548063242a81ca63/python/sglang/srt/mem_cache/radix_cache.py#L642-L670">radix_cache.py#L642-L670</a> · <a class="src" href="https://github.com/sgl-project/sglang/blob/adda3cac780823613a2cc06d548063242a81ca63/python/sglang/srt/mem_cache/radix_cache.py#L741-L765">_match_prefix_helper</a> · <a class="src" href="https://github.com/sgl-project/sglang/blob/adda3cac780823613a2cc06d548063242a81ca63/python/sglang/srt/mem_cache/unified_radix_cache.py#L283">UnifiedRadixCache</a></p>
+<p><span class="en">The current default is <code>UnifiedRadixCache</code>: one tree with pluggable Full, SWA and Mamba components, each with its own lock and LRU, backed by a Rust tree core (<code>SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND="rust"</code>). LMSYS's reason: forcing one reuse boundary across layer types "either discards valid reuse or permits invalid reuse". HiCache extends the same tree to host memory and to storage backends such as Mooncake, 3FS, NIXL and LMCache. Older notes often mention <code>ChunkCache</code>, <code>HiRadixCache</code> and an LPM default. At this SHA the first two classes are gone and the schedule policy defaults to <code>fcfs</code>, with LPM available as an option.</span>
+<span class="ko">현재 기본값은 <code>UnifiedRadixCache</code>다. 트리 하나에 Full·SWA·Mamba 컴포넌트를 꽂는 구조이고, 컴포넌트마다 자기 lock과 LRU를 가지며, 트리 코어는 Rust다(<code>SGLANG_UNIFIED_RADIX_TREE_CORE_BACKEND="rust"</code>). LMSYS가 든 이유는, 레이어 종류가 달라도 재사용 경계를 하나로 강제하면 "either discards valid reuse or permits invalid reuse"라는 것이다. HiCache는 같은 트리를 host 메모리와 Mooncake·3FS·NIXL·LMCache 같은 스토리지 백엔드로 확장한다. 예전 글에는 <code>ChunkCache</code>, <code>HiRadixCache</code>, LPM 기본값이 자주 나오지만, 이 SHA에서는 앞의 두 클래스가 사라졌고 스케줄 정책 기본값은 <code>fcfs</code>다. LPM은 선택 사항으로 남아 있다.</span></p>
+
+<h3><span class="en">3.3 TokenSpeed: vLLM's index model, rebuilt in C++ with a type system</span><span class="ko">3.3 TokenSpeed: vLLM식 인덱스를 C++ 타입 시스템으로 다시 짓다</span></h3>
+<p><span class="en">Despite sharing maintainers with SGLang (zhyncs is a core maintainer of both), TokenSpeed is not an SGLang fork. Only 9 of its 570 Python files carry SGLang copyright headers, and its prefix cache follows the vLLM model: a SHA-256 chain per page (prior digest ‖ token IDs as little-endian u32 ‖ extra keys) in a flat index. On top of that it adds things neither parent has. <b>Partial-page tails</b> (<code>TailTable</code>, <code>BoundaryTree</code>) let requests share below a non-page-aligned boundary. The <b>logical page</b> (<code>prefix_granularity</code>) is kept separate from the <b>kernel page</b> (<code>kernel_page_size</code>); its design doc calls deriving one from the other "a category error". And a <b>GDS eviction policy</b> ranks blocks by an explicit prefill-cost function across device and host together.</span>
+<span class="ko">TokenSpeed는 SGLang과 메인테이너를 공유하지만(zhyncs가 양쪽 핵심 메인테이너다) SGLang fork가 아니다. Python 파일 570개 중 SGLang 저작권 헤더가 붙은 것은 9개뿐이고, prefix 캐시는 vLLM 모델을 따른다. 페이지마다 SHA-256 체인(이전 digest ‖ little-endian u32 토큰 ID ‖ 부가 키)을 만들어 평면 인덱스에 넣는다. 그 위에 양쪽 어디에도 없는 것들을 더했다. <b>부분 페이지 tail</b>(<code>TailTable</code>, <code>BoundaryTree</code>)은 페이지 경계에 맞지 않는 지점 아래에서도 요청끼리 공유할 수 있게 한다. <b>논리 페이지</b>(<code>prefix_granularity</code>)와 <b>커널 페이지</b>(<code>kernel_page_size</code>)를 분리했고, 설계 문서는 한쪽에서 다른 쪽을 유도하는 것을 "a category error"라고 부른다. 그리고 <b>GDS 축출 정책</b>은 명시적인 prefill 비용 함수로 device와 host의 블록 순위를 함께 매긴다.</span>
+<a class="src" href="https://github.com/lightseekorg/tokenspeed/blob/1120bbb06422b07fe625958d254cead66214b7d9/tokenspeed-scheduler/csrc/cache/prefix/prefix_hasher.h#L77-L105">prefix_hasher.h#L77-L105</a> · <a class="src" href="https://github.com/lightseekorg/tokenspeed/blob/1120bbb06422b07fe625958d254cead66214b7d9/tokenspeed-scheduler/csrc/cache/prefix/prefix_matcher.h#L63-L88">prefix_matcher.h</a> · <a class="src" href="https://github.com/lightseekorg/tokenspeed/blob/1120bbb06422b07fe625958d254cead66214b7d9/docs/design/cache-concepts.md">cache-concepts.md</a></p>
+
+<h3><span class="en">3.4 TensorRT-LLM: from per-window trie (V1) to one SHA-256 tree (V2)</span><span class="ko">3.4 TensorRT-LLM: 윈도우별 trie(V1)에서 SHA-256 트리 하나(V2)로</span></h3>
+<p><span class="en">The C++ <code>kvCacheManager.cpp</code> that most write-ups describe is now "V1" and deprecated (<code>use_kv_cache_manager_v2</code> defaults to <code>True</code>; V1 removal after a 3-month window from 1.4). V1 kept one <code>WindowBlockManager</code> per attention-window size with a static memory split, a shared trie keyed by block tokens, partial reuse (in place for an unreferenced leaf, otherwise copy-on-partial-reuse), and the most expressive eviction of any engine here: priority 0–100 per token range with an expiry duration, offloading evicted blocks to a host pool that stays in the tree.</span>
+<span class="ko">대부분의 글이 설명하는 C++ <code>kvCacheManager.cpp</code>는 이제 "V1"이며 deprecated 상태다(<code>use_kv_cache_manager_v2</code> 기본값이 <code>True</code>이고, V1은 1.4부터 3개월 유예 후 제거된다). V1은 어텐션 윈도우 크기마다 <code>WindowBlockManager</code>를 하나씩 두고 메모리를 정적으로 나눴다. 블록 토큰을 키로 하는 공유 trie, 부분 재사용(참조 없는 leaf면 제자리 재사용, 아니면 copy-on-partial-reuse), 그리고 여기 엔진 중 가장 표현력이 높은 축출을 갖췄다. 토큰 구간별 우선순위 0–100과 만료 시간을 지정할 수 있고, 축출된 블록은 트리에 남은 채 host 풀로 오프로드된다.</span>
+<a class="src" href="https://github.com/NVIDIA/TensorRT-LLM/blob/0c33a133847d56974ea8f55d7586b90ce09d51f2/cpp/tensorrt_llm/batch_manager/kvCacheManager.cpp#L366-L406">kvCacheManager.cpp#L366-L406</a> · <a class="src" href="https://github.com/NVIDIA/TensorRT-LLM/blob/0c33a133847d56974ea8f55d7586b90ce09d51f2/cpp/tensorrt_llm/batch_manager/evictionPolicy.cpp#L141-L160">evictionPolicy.cpp</a> · <a class="src" href="https://github.com/NVIDIA/TensorRT-LLM/blob/0c33a133847d56974ea8f55d7586b90ce09d51f2/tensorrt_llm/llmapi/llm_args.py#L7621-L7629">llm_args.py (V2 default)</a></p>
+<p><span class="en">V2 (<code>cpp/tensorrt_llm/batch_manager/kv_cache_manager_v2/</code>) keys tree children by a chained SHA-256 digest whose root is the <code>{loraId, salt}</code> scope. One tree node holds one page slot per lifecycle (full attention, sliding window, SSM checkpoint), pools grow elastically over CUDA virtual memory, and preemption can <code>suspend()</code>/<code>resume()</code> instead of recomputing. NVIDIA's tech blog 35 lists what forced the rewrite: the static per-window split, Mamba state living outside the cache (so hybrid models had prefix caching off), and a 362-method public API, against 88 in V2. The header states the security reason for SHA-256 bluntly:</span>
+<span class="ko">V2(<code>cpp/tensorrt_llm/batch_manager/kv_cache_manager_v2/</code>)는 트리 자식을 SHA-256 체인 digest로 키잉하며, 체인의 루트는 <code>{loraId, salt}</code> 범위다. 트리 노드 하나가 lifecycle(full attention, sliding window, SSM 체크포인트)마다 페이지 슬롯을 하나씩 갖고, 풀은 CUDA 가상 메모리 위에서 탄력적으로 늘어나며, 선점은 재계산 대신 <code>suspend()</code>/<code>resume()</code>으로 처리할 수 있다. NVIDIA 기술 블로그 35가 꼽은 재작성 이유는 윈도우별 정적 분할, 캐시 바깥에 있던 Mamba 상태(그래서 하이브리드 모델은 prefix 캐싱이 꺼졌다), 그리고 public 메서드 362개짜리 API였다. V2는 88개다. 헤더는 SHA-256을 쓰는 보안상 이유를 직설적으로 적어 둔다.</span></p>
+<blockquote class="q"><p>"A hash collision therefore silently reuses another request's KV blocks … Do NOT substitute a non-cryptographic hash"</p>
+<cite>— <a href="https://github.com/NVIDIA/TensorRT-LLM/blob/0c33a133847d56974ea8f55d7586b90ce09d51f2/cpp/tensorrt_llm/batch_manager/kv_cache_manager_v2/blockRadixTree.h#L67-L82">blockRadixTree.h#L67-L82</a></cite></blockquote>
+
+<h3><span class="en">3.5 ATOM: nano-vllm's block manager, grown to 4,283 lines</span><span class="ko">3.5 ATOM: 4,283줄로 자란 nano-vllm 블록 매니저</span></h3>
+<p><span class="en">ATOM keeps nano-vllm's chained xxhash64 and ref-counted 16-token blocks, and adds what production needed. It checks the token bytes of the last hit block, so a hash collision on that block is caught; the docstring notes "vLLM compares none". It publishes a block's hash only after the forward has computed its KV. Eviction is lazy, vacant blocks are handed out first, and SLRU is optional. KV events are wire-compatible with vLLM plus a <code>BlockTransferred</code> event. What it lacks compared with vLLM v1 is a multi-group hybrid allocator. "ATOM's BlockManager + slot_mapping math assume one global block_size", so DeepSeek V4 forces the whole cache to 256-token blocks, and recurrent state lives in a separate slot pool with a checkpoint/replay system. In plugin mode none of this runs: vLLM's KVCacheManager owns the blocks, and ATOM contributes models, attention backends and kernels.</span>
+<span class="ko">ATOM은 nano-vllm의 체인 xxhash64와 참조 카운트를 쓰는 16토큰 블록을 그대로 두고, 프로덕션에 필요한 것을 덧붙였다. 마지막 히트 블록의 토큰 바이트를 비교해서 그 블록의 해시 충돌을 잡아낸다. docstring에는 "vLLM compares none"이라고 적혀 있다. 블록 해시는 forward가 그 블록의 KV를 계산한 뒤에야 공개한다. 축출은 지연 방식이고, 빈 블록을 먼저 내주며, SLRU를 선택할 수 있다. KV 이벤트는 vLLM과 와이어 호환이고 <code>BlockTransferred</code> 이벤트가 추가되어 있다. vLLM v1과 비교해 없는 것은 다중 그룹 하이브리드 할당기다. "ATOM's BlockManager + slot_mapping math assume one global block_size"이기 때문에 DeepSeek V4에서는 캐시 전체를 256토큰 블록으로 강제하고, 순환 상태는 별도 슬롯 풀과 체크포인트/리플레이 시스템으로 관리한다. 플러그인 모드에서는 이 코드가 전혀 돌지 않는다. vLLM의 KVCacheManager가 블록을 소유하고, ATOM은 모델·어텐션 백엔드·커널을 제공한다.</span>
+<a class="src" href="https://github.com/ROCm/ATOM/blob/43abdb4a1b1350409ed9dc6dc7843681541e5035/atom/model_engine/prefix_hash.py#L33-L40">prefix_hash.py#L33-L40</a> · <a class="src" href="https://github.com/ROCm/ATOM/blob/43abdb4a1b1350409ed9dc6dc7843681541e5035/atom/model_engine/block_manager.py#L1689-L1747">_hit_walk</a> · <a class="src" href="https://github.com/ROCm/ATOM/blob/43abdb4a1b1350409ed9dc6dc7843681541e5035/atom/model_engine/block_pool.py#L149-L198">block_pool.py</a> · <a class="src" href="https://github.com/ROCm/ATOM/blob/43abdb4a1b1350409ed9dc6dc7843681541e5035/atom/config.py#L3636-L3670">config.py (V4 block 256)</a></p>
+</section>
+
+<section id="s4">
+<h2><span class="num">4</span><span><span class="en">Why the engines diverged (and where they are converging)</span><span class="ko">엔진들은 왜 갈라졌고, 어디로 다시 모이는가</span></span></h2>
+<p><span class="en">The differences above are not arbitrary. Each engine's KV design matches the first problem its team set out to solve and the hardware its owner sells.</span>
+<span class="ko">앞에서 본 차이는 우연히 생긴 것이 아니다. 엔진마다 KV 설계는 그 팀이 처음 풀려던 문제와 소유 회사가 파는 하드웨어에 맞춰져 있다.</span></p>
+<div class="tw"><table class="cmp">
+<tr><th></th><th><span class="en">First problem</span><span class="ko">처음 푼 문제</span></th><th><span class="en">Pressure from the owner</span><span class="ko">소유 주체의 압력</span></th><th><span class="en">What it produced</span><span class="ko">그 결과</span></th></tr>
+<tr><td>vLLM</td><td><span class="en">KV fragmentation in batched serving (PagedAttention, SOSP'23)</span><span class="ko">배치 서빙의 KV 단편화 (PagedAttention, SOSP'23)</span></td><td><span class="en">a neutral, many-vendor, many-model project; V1 rewrite to cut CPU overhead</span><span class="ko">여러 벤더·여러 모델을 받는 중립 프로젝트, CPU 오버헤드를 줄이려는 V1 재작성</span></td><td><span class="en">OS-style paging, a hash map that also covers sliding window and sinks, connectors instead of built-in tiers</span><span class="ko">OS식 페이징, sliding window와 sink까지 다루는 해시 맵, 내장 계층 대신 connector</span></td></tr>
+<tr><td>SGLang</td><td><span class="en">LM programs: many calls sharing prefixes (RadixAttention, arXiv 2312.07104)</span><span class="ko">LM 프로그램: prefix를 공유하는 다수의 호출 (RadixAttention, arXiv 2312.07104)</span></td><td><span class="en">research lab speed, cache-aware scheduling as a selling point</span><span class="ko">연구실의 속도, 캐시 인지 스케줄링을 차별점으로 내세움</span></td><td><span class="en">a token radix tree that is both the cache and the scheduler's map (LPM, DFS-weight)</span><span class="ko">캐시이면서 스케줄러의 지도(LPM, DFS-weight) 역할도 하는 토큰 radix tree</span></td></tr>
+<tr><td>TensorRT-LLM</td><td><span class="en">peak NVIDIA kernel performance with ahead-of-time engines</span><span class="ko">AOT 엔진으로 NVIDIA 커널 최고 성능 달성</span></td><td><span class="en">enterprise API features (retention priority), then hybrid models; TensorRT backend removed in v1.3</span><span class="ko">기업용 API 기능(보존 우선순위), 이어서 하이브리드 모델 대응, v1.3에서 TensorRT 백엔드 제거</span></td><td><span class="en">a C++ manager with priority eviction, rewritten as V2 for hybrid models</span><span class="ko">우선순위 축출을 갖춘 C++ 매니저, 하이브리드 모델 때문에 V2로 재작성</span></td></tr>
+<tr><td>TokenSpeed</td><td><span class="en">agentic workloads: maximize per-GPU TPM under a per-user TPS floor</span><span class="ko">에이전트 워크로드: 사용자별 TPS 하한을 지키며 GPU당 TPM 최대화</span></td><td><span class="en">a team that already knew SGLang and TRT-LLM, starting clean in 2026</span><span class="ko">SGLang과 TRT-LLM을 이미 아는 팀이 2026년에 새로 시작</span></td><td><span class="en">C++ FSM for resource safety, hash chain + tails, GDS eviction, Rust control plane</span><span class="ko">자원 안전성을 위한 C++ FSM, 해시 체인 + tail, GDS 축출, Rust 제어 평면</span></td></tr>
+<tr><td>ATOM</td><td><span class="en">AMD kernels that need their own KV layouts (MLA page 1, shuffled KV with block 64, V4 block 256)</span><span class="ko">자체 KV 레이아웃이 필요한 AMD 커널 (MLA page 1, 블록 64의 shuffled KV, V4 블록 256)</span></td><td><span class="en">vLLM declined an in-tree <code class="inl">--model-impl atom</code> (<a class="src" href="https://github.com/vllm-project/vllm/issues/33478">#33478</a>), so it became an out-of-tree plugin and "incubator"</span><span class="ko">vLLM이 트리 안 <code class="inl">--model-impl atom</code>을 거절(<a class="src" href="https://github.com/vllm-project/vllm/issues/33478">#33478</a>)해서 트리 밖 플러그인이자 "incubator"가 됨</span></td><td><span class="en">a small, fast-moving engine with one global block size, mostly used through vLLM</span><span class="ko">전역 블록 크기 하나로 빠르게 움직이는 작은 엔진, 주로 vLLM을 통해 사용</span></td></tr>
+</table></div>
+
+<h3><span class="en">The hash-vs-tree argument, in the original words</span><span class="ko">해시 대 트리 논쟁, 원래 문장으로</span></h3>
+<p><span class="en">This was argued in public in early 2024, in vLLM's prefix-caching RFC. vLLM chose the hash table for simplicity and generality. SGLang's author replied that a tree carries information a scheduler can use.</span>
+<span class="ko">이 논쟁은 2024년 초 vLLM의 prefix caching RFC에서 공개적으로 오갔다. vLLM은 단순함과 범용성 때문에 해시 테이블을 택했고, SGLang 저자는 트리가 스케줄러가 쓸 수 있는 정보를 더 담는다고 답했다.</span></p>
+<blockquote class="q"><p>"Maintaining hash table is simpler than maintaining a tree."</p>
+<cite>— zhuohan123, <a href="https://github.com/vllm-project/vllm/issues/2614">vllm#2614</a></cite></blockquote>
+<blockquote class="q"><p>"having a tree structure can actually give you more information"</p>
+<cite>— merrymercy, <a href="https://github.com/vllm-project/vllm/issues/2614">vllm#2614</a></cite></blockquote>
+<p><span class="en">Both claims held up. vLLM's flat map made hybrid models (sliding window, Mamba) easy to bolt on. SGLang's tree powers LPM and DFS-weight scheduling, which a flat map can't do cheaply. Neither team has switched.</span>
+<span class="ko">두 주장 모두 맞았다. vLLM의 평면 맵 덕분에 하이브리드 모델(sliding window, Mamba)을 쉽게 붙일 수 있었다. SGLang의 트리는 LPM과 DFS-weight 스케줄링을 가능하게 하는데, 평면 맵으로는 이를 싸게 하기 어렵다. 두 팀 모두 방식을 바꾸지 않았다.</span></p>
+
+<div class="callout c-blue">
+  <span class="tag"><span class="en">convergence</span><span class="ko">수렴하는 지점</span></span>
+  <ul class="en">
+    <li><b>Chained hashes everywhere.</b> Even the tree engines now name blocks by chained hashes. TRT-LLM V2's tree is keyed by SHA-256 chains, and SGLang computes per-page hashes for events and storage.</li>
+    <li><b>Cryptographic by default.</b> vLLM (sha256 since v0.11), TRT-LLM V2 and TokenSpeed all use SHA-256, because a collision means one tenant silently reads another's KV.</li>
+    <li><b>Hybrid models forced unified allocators.</b> vLLM's hybrid manager, SGLang's UnifiedRadixCache, TRT-LLM V2 lifecycles and TokenSpeed cache groups all appeared in 2025–2026 for the same reason.</li>
+    <li><b>One event wire format.</b> All five engines emit vLLM-shaped <code class="inl">BlockStored/BlockRemoved</code>. That shared format is what makes the precise gateways in §5 possible.</li>
+  </ul>
+  <ul class="ko">
+    <li><b>어디서나 체인 해시.</b> 트리 계열 엔진도 이제 블록을 체인 해시로 부른다. TRT-LLM V2의 트리는 SHA-256 체인으로 키잉하고, SGLang은 이벤트와 스토리지용으로 페이지별 해시를 계산한다.</li>
+    <li><b>기본값은 암호학적 해시.</b> vLLM(v0.11부터 sha256), TRT-LLM V2, TokenSpeed가 모두 SHA-256을 쓴다. 충돌이 나면 한 테넌트가 다른 테넌트의 KV를 조용히 읽게 되기 때문이다.</li>
+    <li><b>하이브리드 모델이 통합 할당기를 강제했다.</b> vLLM hybrid 매니저, SGLang UnifiedRadixCache, TRT-LLM V2 lifecycle, TokenSpeed cache group이 모두 같은 이유로 2025–2026년에 등장했다.</li>
+    <li><b>이벤트 와이어 포맷은 하나.</b> 다섯 엔진 모두 vLLM 형태의 <code class="inl">BlockStored/BlockRemoved</code>를 낸다. 5장의 precise 게이트웨이는 이 공통 포맷 덕분에 가능하다.</li>
+  </ul>
+</div>
+</section>
+
+<section id="s5">
+<h2><span class="num">5</span><span><span class="en">Gateways: who knows what KV is where</span><span class="ko">게이트웨이: 어느 KV가 어디 있는지 누가 아는가</span></span></h2>
+<p><span class="en">A router holds no KV, yet a good routing decision depends on knowing which replica already has the request's prefix. There are two ways to know. The <b>approximate</b> way records where the router itself sent each prompt and assumes the cache still holds it. The <b>precise</b> way subscribes to every engine's KV events and rebuilds the real cache state. The five gateways sit at different points between the two, and they also combine "cache hit" with "load" in different arithmetic.</span>
+<span class="ko">라우터는 KV를 하나도 갖지 않지만, 좋은 라우팅 결정을 하려면 어느 replica가 요청의 prefix를 이미 갖고 있는지 알아야 한다. 아는 방법은 두 가지다. <b>approximate</b> 방식은 라우터가 각 프롬프트를 어디로 보냈는지 기록하고 캐시에 아직 남아 있다고 가정한다. <b>precise</b> 방식은 모든 엔진의 KV 이벤트를 구독해 실제 캐시 상태를 재구성한다. 다섯 게이트웨이는 이 둘 사이의 서로 다른 지점에 있고, "캐시 히트"와 "부하"를 합치는 계산법도 서로 다르다.</span></p>
+
+<svg class="fig" viewBox="0 0 760 230" role="img" aria-label="Approximate vs precise KV-aware routing">
+  <style>
+    .bx3{fill:var(--card);stroke:var(--line);stroke-width:1.4}
+    .ap{fill:var(--amber-bg);stroke:var(--amber-bd)} .pr{fill:var(--green-bg);stroke:var(--green-bd)}
+    .t3{font:12px -apple-system,sans-serif;fill:var(--ink)} .s3{font:11px -apple-system,sans-serif;fill:var(--muted)}
+    .hd3{font:700 13px -apple-system,sans-serif;fill:var(--ink)} .l3{stroke:var(--muted);stroke-width:1.4;fill:none}
+  </style>
+  <defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--muted)"/></marker></defs>
+  <text x="18" y="20" class="hd3">approximate: guess from own history</text>
+  <rect x="18" y="34" width="150" height="56" rx="8" class="ap"/><text x="93" y="56" text-anchor="middle" class="t3">router</text><text x="93" y="74" text-anchor="middle" class="s3">tree per worker</text>
+  <rect x="236" y="34" width="120" height="56" rx="8" class="bx3"/><text x="296" y="66" text-anchor="middle" class="t3">engine</text>
+  <path d="M168,52 L234,52" class="l3" marker-end="url(#ah3)"/><text x="200" y="46" text-anchor="middle" class="s3">route</text>
+  <path d="M93,90 C93,120 60,120 60,100" class="l3" marker-end="url(#ah3)"/><text x="104" y="124" class="s3">insert prompt into own tree</text>
+  <text x="18" y="152" class="s3">+ no engine coupling, works with any backend</text>
+  <text x="18" y="170" class="s3">− blind to eviction, preemption, other routers</text>
+  <text x="18" y="188" class="s3">used by: old sgl-router, SMG (HTTP), llm-d default,</text>
+  <text x="18" y="204" class="s3">Dynamo --no-router-kv-events</text>
+
+  <text x="400" y="20" class="hd3">precise: rebuild from KV events</text>
+  <rect x="400" y="34" width="150" height="56" rx="8" class="pr"/><text x="475" y="56" text-anchor="middle" class="t3">router index</text><text x="475" y="74" text-anchor="middle" class="s3">recompute own hash</text>
+  <rect x="620" y="34" width="120" height="56" rx="8" class="bx3"/><text x="680" y="66" text-anchor="middle" class="t3">engine</text>
+  <path d="M550,46 L618,46" class="l3" marker-end="url(#ah3)"/><text x="584" y="40" text-anchor="middle" class="s3">route</text>
+  <path d="M618,78 L552,78" class="l3" marker-end="url(#ah3)"/><text x="584" y="100" text-anchor="middle" class="s3">BlockStored{token_ids}</text>
+  <text x="400" y="152" class="s3">+ sees evictions, tiers (GPU / CPU / disk)</text>
+  <text x="400" y="170" class="s3">− needs events + exact engine tokens; gap recovery</text>
+  <text x="400" y="188" class="s3">used by: Dynamo default, llm-d precise, Infera,</text>
+  <text x="400" y="204" class="s3">new sgl-router, SMG (gRPC workers)</text>
+</svg>
+<p class="figcap"><span class="en">Fig. 3 — Two sources of KV truth for a router. Classification from the pinned router code of each project.</span><span class="ko">그림 3. 라우터가 KV 정보를 얻는 두 가지 출처다. 각 프로젝트의 고정 SHA 라우터 코드로 분류했다.</span></p>
+
+<div class="tw"><table class="cmp">
+<tr><th></th><th>Dynamo</th><th>llm-d router</th><th>AMD Infera</th><th>SMG</th><th>SGLang Router</th></tr>
+<tr><td><span class="en">Scope</span><span class="ko">범위</span></td><td><span class="en">frontend, router, workers, planner, operator</span><span class="ko">프론트엔드·라우터·워커·플래너·오퍼레이터</span></td><td><span class="en">EPP + P/D sidecar over stock vLLM / SGLang pods</span><span class="ko">기본 vLLM·SGLang pod 위의 EPP + P/D sidecar</span></td><td><span class="en">server+router, etcd/NATS, kvd tiers, planner, operator</span><span class="ko">서버+라우터, etcd/NATS, kvd 계층, 플래너, 오퍼레이터</span></td><td><span class="en">multi-model, multi-engine and cloud-provider gateway</span><span class="ko">다중 모델·다중 엔진·클라우드 공급자 게이트웨이</span></td><td><span class="en">one model, SGLang workers only</span><span class="ko">모델 하나, SGLang 워커 전용</span></td></tr>
+<tr><td><span class="en">KV signal</span><span class="ko">KV 신호</span></td><td><span class="en">events (default) or prediction</span><span class="ko">이벤트(기본) 또는 예측</span></td><td><span class="en">approximate (default) or precise events</span><span class="ko">approximate(기본) 또는 precise 이벤트</span></td><td><span class="en">events (default <code class="inl">kv-aware</code>)</span><span class="ko">이벤트(기본 <code class="inl">kv-aware</code>)</span></td><td><span class="en">events via gRPC, else text / token approximate trees</span><span class="ko">gRPC 이벤트, 아니면 텍스트·토큰 approximate tree</span></td><td><span class="en">events only, + short-TTL pending prefixes</span><span class="ko">이벤트만 사용, + 짧은 TTL의 pending prefix</span></td></tr>
+<tr><td><span class="en">Index</span><span class="ko">인덱스</span></td><td><span class="en">concurrent compressed radix tree over block hashes</span><span class="ko">블록 해시 위의 동시성 압축 radix tree</span></td><td><span class="en">flat key → pods map (LRU, cost-aware, Redis)</span><span class="ko">평면 키 → pod 맵 (LRU, cost-aware, Redis)</span></td><td><span class="en">per-worker block view</span><span class="ko">워커별 블록 뷰</span></td><td><span class="en">chain index + StringTree / TokenTree</span><span class="ko">체인 인덱스 + StringTree / TokenTree</span></td><td><span class="en">hash-keyed tree, optional external indexer</span><span class="ko">해시 키 트리, 외부 indexer 선택</span></td></tr>
+<tr><td><span class="en">Hash</span><span class="ko">해시</span></td><td><span class="en">own xxh3 (seed 1337) from event tokens</span><span class="ko">이벤트 토큰으로 자체 xxh3(seed 1337) 계산</span></td><td><span class="en">own CBOR-FNV / xxh64 from event tokens</span><span class="ko">이벤트 토큰으로 자체 CBOR-FNV / xxh64 계산</span></td><td><span class="en">Dynamo-compatible (seed 1337)</span><span class="ko">Dynamo 호환 (seed 1337)</span></td><td><span class="en">learned from events</span><span class="ko">이벤트에서 학습</span></td><td><span class="en">mirrors SGLang's SHA-256 page hash</span><span class="ko">SGLang의 SHA-256 페이지 해시를 그대로 재현</span></td></tr>
+<tr><td><span class="en">Score</span><span class="ko">점수</span></td><td><span class="en">one cost in blocks: prefill − overlap credit + decode + active; lowest wins</span><span class="ko">블록 단위 비용 하나: prefill − overlap 크레딧 + decode + active, 최소값 선택</span></td><td><span class="en">weighted sum of [0,1] scorers (queue 2, kv-util 2, prefix 3); max wins</span><span class="ko">[0,1] scorer의 가중합(queue 2, kv-util 2, prefix 3), 최대값 선택</span></td><td><span class="en">−w·hits + load (role weights: prefill 20, decode 2)</span><span class="ko">−w·hits + load (역할별 가중치: prefill 20, decode 2)</span></td><td><span class="en">cache-aware with per-candidate balance gate against pool mean</span><span class="ko">풀 평균 대비 후보별 균형 게이트를 둔 cache-aware</span></td><td><span class="en">filter by min match, rank by uncached tokens, affinity load gate</span><span class="ko">최소 매칭으로 거르고 미캐시 토큰으로 순위, affinity 부하 게이트</span></td></tr>
+<tr><td>P/D</td><td><span class="en">PrefillRouter + NIXL</span><span class="ko">PrefillRouter + NIXL</span></td><td><span class="en"><code class="inl">prefix-based-pd-decider</code> + decode sidecar</span><span class="ko"><code class="inl">prefix-based-pd-decider</code> + decode sidecar</span></td><td><span class="en">bootstrap room, Mooncake / MoRI-IO</span><span class="ko">bootstrap room, Mooncake / MoRI-IO</span></td><td><span class="en">bootstrap room, + encode stage</span><span class="ko">bootstrap room, + encode 단계</span></td><td><span class="en">bootstrap room, same <code class="inl">version_group</code></span><span class="ko">bootstrap room, 같은 <code class="inl">version_group</code></span></td></tr>
+<tr><td><span class="en">K8s / Gateway API</span><span class="ko">K8s / Gateway API</span></td><td><span class="en">operator + Grove; also a Rust GAIE EPP</span><span class="ko">operator + Grove, Rust GAIE EPP도 제공</span></td><td><span class="en">is the EPP (moved out of kubernetes-sigs)</span><span class="ko">EPP 자체(kubernetes-sigs에서 이관)</span></td><td><span class="en">operator; optional GAIE EPP</span><span class="ko">operator, GAIE EPP 선택</span></td><td><span class="en">K8s discovery, SWIM/CRDT mesh</span><span class="ko">K8s discovery, SWIM/CRDT mesh</span></td><td><span class="en">EndpointSlice discovery</span><span class="ko">EndpointSlice discovery</span></td></tr>
+</table></div>
+
+<h3><span class="en">5.1 Three ways to add "cache" and "load"</span><span class="ko">5.1 "캐시"와 "부하"를 더하는 세 가지 방법</span></h3>
+<p><span class="en"><b>Dynamo</b> converts everything to blocks of work. Cached blocks are a credit against the prefill the worker would have to do, and the credit decays on workers that already have a prefill backlog. Device, host and disk hits get separate weights. Because cost has one unit, "how much cache is worth how much queue" is a physical trade, not a tuned weight.</span>
+<span class="ko"><b>Dynamo</b>는 모든 것을 작업량 블록으로 바꾼다. 캐시된 블록은 워커가 해야 할 prefill에서 빼 주는 크레딧이고, 이미 prefill이 밀린 워커에서는 크레딧이 줄어든다. device·host·disk 히트에는 가중치가 따로 붙는다. 비용 단위가 하나라서 "캐시 얼마가 큐 얼마와 같은가"는 튜닝한 가중치가 아니라 물리적인 맞교환이 된다.</span></p>
+<pre>let overlap_credit_blocks = effective_overlap_score_credit * device_overlap_blocks
+    + kv_router_config.host_cache_hit_weight() * cache.host_overlap_blocks
+    + kv_router_config.disk_cache_hit_weight() * cache.disk_overlap_blocks + shared_overlap_blocks;
+let adjusted_prefill_blocks = (raw_prefill_blocks - overlap_credit_blocks).max(0.0);
+let logit = prefill_cost_blocks + decode_cost_blocks + active_request_cost_blocks;</pre>
+<p class="muted"><a class="src" href="https://github.com/ai-dynamo/dynamo/blob/6d3e37bb233ce6f4c3bf8db5ea8016aa9529d4c1/lib/router/scheduler/src/selector/reference.rs#L235-L304">reference.rs#L235-L304</a> · <a class="src" href="https://github.com/ai-dynamo/dynamo/blob/6d3e37bb233ce6f4c3bf8db5ea8016aa9529d4c1/lib/router/kv-indexer/src/radix_tree.rs#L22-L31">radix_tree.rs</a> · <a class="src" href="https://github.com/ai-dynamo/dynamo/blob/6d3e37bb233ce6f4c3bf8db5ea8016aa9529d4c1/lib/router/kv-hashing/src/routing.rs#L21-L26">kv-hashing (seed 1337)</a></p>
+<p><span class="en"><b>llm-d</b> follows the Kubernetes plugin model. Filters remove pods, each scorer outputs a number in [0, 1], and the profile adds them with YAML weights. The prefix scorer is just matched ÷ total blocks by default. This is less physically grounded than Dynamo's cost, but any team can drop in a scorer without touching the others.</span>
+<span class="ko"><b>llm-d</b>는 Kubernetes 플러그인 모델을 따른다. filter가 pod를 걸러 내고, scorer마다 [0, 1] 사이 값을 내며, profile이 YAML 가중치로 이를 더한다. prefix scorer는 기본적으로 매칭 블록 수 ÷ 전체 블록 수다. Dynamo의 비용식보다 물리적 근거는 약하지만, 어느 팀이든 다른 부분을 건드리지 않고 scorer를 끼워 넣을 수 있다.</span></p>
+<pre>weighted := enforceScoreRange(score) * scorer.Weight()
+... storage[se.Index()].Score += weighted</pre>
+<p class="muted"><a class="src" href="https://github.com/llm-d/llm-d-router/blob/dd8337b71b83e234c074bf67a2fd39ac8a6c5c36/pkg/epp/scheduling/scheduler_profile.go#L302-L304">scheduler_profile.go#L302-L304</a> · <a class="src" href="https://github.com/llm-d/llm-d-router/blob/dd8337b71b83e234c074bf67a2fd39ac8a6c5c36/pkg/epp/framework/plugins/scheduling/scorer/prefix/plugin.go#L171-L180">prefix scorer</a> · <a class="src" href="https://github.com/llm-d/llm-d-router/blob/dd8337b71b83e234c074bf67a2fd39ac8a6c5c36/config/charts/routerlib/templates/_config.yaml#L121-L128">default weights 2/2/3</a></p>
+<p><span class="en"><b>Infera</b> uses a Dynamo-style additive cost in blocks, with two additions aimed at agent traffic. A decayed <code>recent_blocks</code> term exists because session-paced agents leave in-flight load at zero, which would otherwise pin "a permanent 100/0 split". And Anthropic <code>cache_control</code> hints scale the overlap weight (×2 for long retention, ×0.1 for none). <b>SGLang Router</b> filters first (at least 1,024 matched tokens by default), ranks by uncached tokens, then abandons cache affinity only when the cached engine's pending prefill is both a fixed gap above and more than 4× the alternative's.</span>
+<span class="ko"><b>Infera</b>는 Dynamo식으로 블록 단위 비용을 더하되 에이전트 트래픽을 겨냥한 두 가지를 추가했다. 감쇠하는 <code>recent_blocks</code> 항이 있는 것은, 세션 단위로 움직이는 에이전트는 진행 중 부하를 0으로 만들어서 그대로 두면 "a permanent 100/0 split"에 고정되기 때문이다. 그리고 Anthropic <code>cache_control</code> 힌트로 overlap 가중치를 조정한다(장기 보존 ×2, 없음 ×0.1). <b>SGLang Router</b>는 먼저 거르고(기본 최소 1,024 매칭 토큰), 미캐시 토큰 수로 순위를 매긴 뒤, 캐시를 가진 엔진의 대기 prefill이 대안보다 일정량 이상 많고 동시에 4배를 넘을 때만 캐시 affinity를 포기한다.</span>
+<a class="src" href="https://github.com/AMD-AGI/Infera/blob/eff92716a79d06803238b99837c6063f4d651381/infera/router/policy/kv_event_aware.py#L98-L131">kv_event_aware.py</a> · <a class="src" href="https://github.com/sgl-project/sglang/blob/adda3cac780823613a2cc06d548063242a81ca63/sgl-router/src/policies_reorg/affinity.rs#L44-L68">affinity.rs#L44-L68</a></p>
+
+<h3><span class="en">5.2 The hash problem, and how everyone solved it the same way</span><span class="ko">5.2 해시 문제와, 모두가 같은 방식으로 푼 해법</span></h3>
+<p><span class="en">An event-driven router has to match a new request's blocks against blocks the engine reported. Early llm-d had to reproduce vLLM's hash exactly, down to <code>PYTHONHASHSEED</code>. That was fragile, because vLLM defaults to sha256 over pickle and seeds xxhash randomly per process. Today Dynamo and llm-d both recompute their own block keys from the <code>token_ids</code> carried in <code>BlockStored</code>, and treat the engine's hash as an opaque ID. llm-d's field comment says its keys "are internal to the index and need not match vLLM's hashes", and its index even maps between different engine and router block sizes. The SGLang Router is the exception: it serves one engine, so it simply mirrors SGLang's SHA-256 page hash. Infera picked Dynamo's seed, 1337, "so on-the-wire hashes are interoperable".</span>
+<span class="ko">이벤트 기반 라우터는 새 요청의 블록을 엔진이 보고한 블록과 맞춰 봐야 한다. 초기 llm-d는 vLLM의 해시를 <code>PYTHONHASHSEED</code>까지 똑같이 재현해야 했다. vLLM 기본값이 pickle 위 sha256이고 xxhash는 프로세스마다 시드를 무작위로 정하므로 이 방식은 깨지기 쉬웠다. 지금은 Dynamo와 llm-d 모두 <code>BlockStored</code>에 담긴 <code>token_ids</code>로 자기 블록 키를 다시 계산하고, 엔진 해시는 불투명한 ID로만 쓴다. llm-d 필드 주석에는 키가 "are internal to the index and need not match vLLM's hashes"라고 적혀 있고, 인덱스는 엔진과 라우터의 블록 크기가 달라도 서로 대응시킨다. 예외는 SGLang Router다. 엔진이 하나뿐이라 SGLang의 SHA-256 페이지 해시를 그대로 재현한다. Infera는 "so on-the-wire hashes are interoperable"하려고 Dynamo의 시드 1337을 골랐다.</span>
+<a class="src" href="https://github.com/ai-dynamo/dynamo/blob/6d3e37bb233ce6f4c3bf8db5ea8016aa9529d4c1/lib/router/kv-events/src/zmq_wire/convert.rs#L100-L160">Dynamo convert.rs</a> · <a class="src" href="https://github.com/llm-d/llm-d-router/blob/dd8337b71b83e234c074bf67a2fd39ac8a6c5c36/pkg/kvcache/kvblock/token_processor.go#L39-L78">llm-d token_processor.go</a> · <a class="src" href="https://github.com/AMD-AGI/Infera/blob/eff92716a79d06803238b99837c6063f4d651381/infera/kv/hashing.py#L36-L38">Infera hashing.py</a></p>
+
+<h3><span class="en">5.3 SGLang Router and SMG: one codebase that became two</span><span class="ko">5.3 SGLang Router와 SMG: 둘이 된 하나의 코드베이스</span></h3>
+<svg class="fig" viewBox="0 0 760 150" role="img" aria-label="sgl-router and SMG lineage">
+  <style>
+    .tl{stroke:var(--line);stroke-width:2} .d{fill:var(--blue-ink)} .d2{fill:var(--purple-ink)}
+    .t4{font:11.5px -apple-system,sans-serif;fill:var(--ink)} .s4{font:10.5px -apple-system,sans-serif;fill:var(--muted)}
+  </style>
+  <line x1="30" y1="50" x2="740" y2="50" class="tl"/>
+  <line x1="300" y1="110" x2="740" y2="110" class="tl" stroke-dasharray="4 3"/>
+  <circle cx="50" cy="50" r="6" class="d"/><text x="50" y="30" text-anchor="middle" class="t4">2024-12</text><text x="50" y="74" text-anchor="middle" class="s4">sgl-router (Rust)</text>
+  <circle cx="190" cy="50" r="6" class="d"/><text x="190" y="30" text-anchor="middle" class="t4">2025-12</text><text x="190" y="74" text-anchor="middle" class="s4">→ sgl-model-gateway</text>
+  <circle cx="300" cy="110" r="6" class="d2"/><text x="300" y="136" text-anchor="middle" class="s4">2026-01 SMG goes independent</text>
+  <path d="M190,56 L296,104" stroke="var(--purple-bd)" stroke-width="1.6" fill="none"/>
+  <circle cx="430" cy="50" r="6" class="d"/><text x="430" y="30" text-anchor="middle" class="t4">2026-05</text><text x="430" y="74" text-anchor="middle" class="s4">new slim sgl-router (events only)</text>
+  <circle cx="600" cy="50" r="6" class="d"/><text x="600" y="30" text-anchor="middle" class="t4">2026-11</text><text x="600" y="74" text-anchor="middle" class="s4">all users moved; gateway deleted</text>
+  <circle cx="620" cy="110" r="6" class="d2"/><text x="620" y="136" text-anchor="middle" class="s4">SMG v1.17: 5 engines + cloud APIs</text>
+</svg>
+<p class="figcap"><span class="en">Fig. 4 — Lineage, from sglang PRs #2464, #14312, #25851, #50671, #50732 and smg-project/smg history.</span><span class="ko">그림 4. 계보도. sglang PR #2464, #14312, #25851, #50671, #50732와 smg-project/smg 이력을 근거로 그렸다.</span></p>
+<p><span class="en">The original router kept "an approximate radix tree for each worker based on request history", storing raw text characters to avoid tokenizing. If the load spread was small it routed to the worker with the best character match above <code>cache_threshold</code> (0.3); otherwise it routed to the shortest queue and still inserted the text into that worker's tree. SMG kept that approximate tree as the fallback that works with any engine, and added real KV events over a gRPC <code>SubscribeKvEvents</code> stream. SGLang's new router went the other way. It serves only SGLang, so it requires <code>--kv-events-config</code> on the workers and learns prefixes only from events, keeping a short-TTL "pending prefix" record so a just-routed request still counts before its events arrive.</span>
+<span class="ko">원래 라우터는 "an approximate radix tree for each worker based on request history"를 유지했고, 토크나이즈를 피하려고 원문 문자를 저장했다. 부하 차이가 작으면 <code>cache_threshold</code>(0.3) 이상으로 문자 매칭이 가장 긴 워커로 보내고, 차이가 크면 큐가 가장 짧은 워커로 보내되 그 워커의 트리에도 텍스트를 넣었다. SMG는 이 approximate tree를 어떤 엔진에서도 동작하는 대체 경로로 유지하고, gRPC <code>SubscribeKvEvents</code> 스트림으로 실제 KV 이벤트를 추가했다. SGLang의 새 라우터는 반대로 갔다. SGLang만 상대하므로 워커에 <code>--kv-events-config</code>를 요구하고 prefix는 이벤트로만 배운다. 방금 라우팅한 요청이 이벤트가 오기 전에도 반영되도록 짧은 TTL의 "pending prefix" 기록만 둔다.</span>
+<a class="src" href="https://github.com/sgl-project/sglang/blob/1ea6b740a7c9f1e4f813e4f4e8b3084ac18044b8/sgl-router/src/policies/cache_aware.rs#L19-L32">old cache_aware.rs</a> · <a class="src" href="https://github.com/smg-project/smg/blob/5f4ef37bccd83d806849f71b3476c5056d3feda0/model_gateway/src/policies/cache_aware.rs#L1856-L1897">SMG cache_aware.rs</a> · <a class="src" href="https://github.com/sgl-project/sglang/blob/adda3cac780823613a2cc06d548063242a81ca63/sgl-router/src/state/kv_events/index.rs#L1363-L1393">sgl-router kv_events</a></p>
+</section>
+
+<section id="s6">
+<h2><span class="num">6</span><span><span class="en">Why the gateways diverged</span><span class="ko">게이트웨이들은 왜 갈라졌나</span></span></h2>
+<div class="tw"><table class="cmp">
+<tr><th></th><th><span class="en">Who and what for</span><span class="ko">누가, 무엇을 위해</span></th><th><span class="en">Design consequence</span><span class="ko">설계에 남은 흔적</span></th></tr>
+<tr><td>Dynamo</td><td><span class="en">NVIDIA wants one datacenter-scale stack that runs TRT-LLM, vLLM and SGLang, with disaggregation and an SLO planner (GTC 2025 launch)</span><span class="ko">NVIDIA는 TRT-LLM·vLLM·SGLang을 모두 돌리고 P/D 분리와 SLO 플래너를 갖춘 데이터센터 규모 스택 하나를 원한다(GTC 2025 발표)</span></td><td><span class="en">Rust control path, engine-agnostic events, one block-unit cost. Its own KV tiering (KVBM) was deprecated in v1.5 in favor of engine-native offload</span><span class="ko">Rust 제어 경로, 엔진 중립 이벤트, 블록 단위 비용식 하나. 자체 KV 계층화(KVBM)는 v1.5에서 deprecated되고 엔진 내장 오프로드로 대체되었다</span></td></tr>
+<tr><td>llm-d</td><td><span class="en">Red Hat, Google, IBM and others want inference to look like any other Kubernetes workload</span><span class="ko">Red Hat·Google·IBM 등은 추론을 다른 Kubernetes 워크로드와 똑같이 다루고 싶어 한다</span></td><td><span class="en">Go EPP behind Envoy ext-proc, YAML plugin pipeline, approximate index by default (no engine coupling); offload upstreamed into vLLM</span><span class="ko">Envoy ext-proc 뒤의 Go EPP, YAML 플러그인 파이프라인, 기본은 approximate 인덱스(엔진 결합 없음), 오프로드는 vLLM에 upstream</span></td></tr>
+<tr><td>AMD Infera</td><td><span class="en">AMD wants a ROCm-native orchestration layer for agentic traffic that also drives ATOM</span><span class="ko">AMD는 에이전트 트래픽용 ROCm 네이티브 오케스트레이션 계층을 원하며, ATOM도 함께 돌려야 한다</span></td><td><span class="en">independent code that copies Dynamo's conventions (seed, NATS, etcd); agent-specific cost terms; optional GAIE EPP mode</span><span class="ko">Dynamo의 관례(시드, NATS, etcd)를 따르는 독립 코드, 에이전트 전용 비용 항, GAIE EPP 모드 선택</span></td></tr>
+<tr><td>SMG</td><td><span class="en">its authors saw tokenization and detokenization bottlenecked on the GIL in Python engines: "GPUs should do tensor math. Everything else belongs in a dedicated serving layer."</span><span class="ko">개발자들은 Python 엔진의 토크나이즈·디토크나이즈가 GIL에 막히는 것을 보았다. "GPUs should do tensor math. Everything else belongs in a dedicated serving layer."</span></td><td><span class="en">Rust gateway that tokenizes itself and talks gRPC to any engine; keeps the approximate tree so HTTP-only engines still work</span><span class="ko">스스로 토크나이즈하고 어떤 엔진과도 gRPC로 통신하는 Rust 게이트웨이, HTTP 전용 엔진을 위해 approximate tree 유지</span></td></tr>
+<tr><td>SGLang Router</td><td><span class="en">SGLang wanted a router it controls for its own engine (no rationale beyond mechanics is written in the PRs)</span><span class="ko">SGLang은 자기 엔진용으로 직접 통제하는 라우터를 원했다(PR에는 작업 내용 외의 이유가 적혀 있지 않다)</span></td><td><span class="en">single engine, so it can require KV events and mirror the engine hash exactly</span><span class="ko">엔진이 하나라서 KV 이벤트를 필수로 요구하고 엔진 해시를 그대로 재현할 수 있다</span></td></tr>
+</table></div>
+
+<div class="callout c-blue">
+  <span class="tag"><span class="en">convergence</span><span class="ko">수렴하는 지점</span></span>
+  <ul class="en">
+    <li><b>Events beat guesses.</b> Every router can now consume engine KV events. Approximate trees survive only as the fallback when events are not available.</li>
+    <li><b>Routers own their hashes.</b> Recomputing from <code class="inl">token_ids</code> removed the coupling to each engine's hash function and seed.</li>
+    <li><b>Gateway API is the meeting point.</b> Dynamo ships a Rust GAIE EPP, Infera has an EPP mode, and llm-d now owns the EPP code.</li>
+    <li><b>The next fight is the engine contract.</b> SMG's gRPC protos (served by TRT-LLM, and adopted by vLLM according to the SMG blog) and NVIDIA's OpenEngine both define the engine↔router API. TRT-LLM already serves both, with SMG as the default.</li>
+  </ul>
+  <ul class="ko">
+    <li><b>추정보다 이벤트.</b> 이제 모든 라우터가 엔진 KV 이벤트를 받을 수 있다. approximate tree는 이벤트를 쓸 수 없을 때의 대체 경로로만 남았다.</li>
+    <li><b>해시는 라우터가 직접 계산한다.</b> <code class="inl">token_ids</code>로 다시 계산하면서 엔진별 해시 함수와 시드에 대한 결합이 사라졌다.</li>
+    <li><b>만나는 지점은 Gateway API다.</b> Dynamo는 Rust GAIE EPP를 제공하고, Infera에는 EPP 모드가 있으며, llm-d는 이제 EPP 코드 자체를 소유한다.</li>
+    <li><b>다음 경쟁은 엔진 계약이다.</b> SMG의 gRPC proto(TRT-LLM이 지원하고, SMG 블로그에 따르면 vLLM도 채택)와 NVIDIA의 OpenEngine이 모두 엔진↔라우터 API를 정의한다. TRT-LLM은 이미 둘 다 지원하고 기본값은 SMG다.</li>
+  </ul>
+</div>
+</section>
+
+<section id="s7">
+<h2><span class="num">7</span><span><span class="en">Stale assumptions and our angle</span><span class="ko">낡은 상식 정리와 우리 관점</span></span></h2>
+<p><span class="en">Much of what is written about these projects, including some of our own older notes, describes code that no longer exists. Verified at the pinned SHAs:</span>
+<span class="ko">이 프로젝트들에 관한 글 상당수는, 우리의 예전 노트 일부를 포함해, 이미 사라진 코드를 설명한다. 고정 SHA에서 확인한 내용은 다음과 같다.</span></p>
+<div class="tw"><table class="cmp">
+<tr><th></th><th><span class="en">Often assumed</span><span class="ko">흔한 가정</span></th><th><span class="en">At the pinned SHA</span><span class="ko">고정 SHA 기준 실제</span></th></tr>
+<tr><td>vLLM</td><td><span class="en">block 16, <code class="inl">gpu_memory_utilization</code> 0.9, <code class="inl">FullAttentionSpec</code></span><span class="ko">블록 16, <code class="inl">gpu_memory_utilization</code> 0.9, <code class="inl">FullAttentionSpec</code></span></td><td><span class="en">block 64; extensible KV cache on CUDA/ROCm makes utilization 1.0; generic <code class="inl">AttentionSpec</code> + <code class="inl">ManagerConfig</code>; Model Runner V2</span><span class="ko">블록 64, CUDA·ROCm에서 extensible KV cache로 utilization 1.0, 범용 <code class="inl">AttentionSpec</code> + <code class="inl">ManagerConfig</code>, Model Runner V2</span></td></tr>
+<tr><td>SGLang</td><td><span class="en"><code class="inl">ChunkCache</code>, <code class="inl">HiRadixCache</code>, LPM default</span><span class="ko"><code class="inl">ChunkCache</code>, <code class="inl">HiRadixCache</code>, LPM 기본값</span></td><td><span class="en">both classes gone; <code class="inl">UnifiedRadixCache</code> with Rust core; <code class="inl">fcfs</code> default</span><span class="ko">두 클래스 모두 제거, Rust 코어의 <code class="inl">UnifiedRadixCache</code>, 기본값 <code class="inl">fcfs</code></span></td></tr>
+<tr><td>TensorRT-LLM</td><td><span class="en"><code class="inl">trtllm-build</code> engines, C++ <code class="inl">kvCacheManager.cpp</code></span><span class="ko"><code class="inl">trtllm-build</code> 엔진, C++ <code class="inl">kvCacheManager.cpp</code></span></td><td><span class="en">TensorRT backend removed in v1.3, PyTorch only; KV manager V2 default, V1 deprecated</span><span class="ko">v1.3에서 TensorRT 백엔드 제거(PyTorch만 남음), KV 매니저 V2가 기본이고 V1은 deprecated</span></td></tr>
+<tr><td>Dynamo</td><td><span class="en">KVBM G1–G4 tiers; NATS + etcd required</span><span class="ko">KVBM G1–G4 계층, NATS + etcd 필수</span></td><td><span class="en">KVBM deprecated v1.5, not shipped since v1.7 (KVCR fetches peer blocks instead); K8s discovery, TCP and ZMQ defaults</span><span class="ko">KVBM은 v1.5에서 deprecated, v1.7부터 미배포(대신 KVCR이 peer 블록을 가져옴), K8s discovery와 TCP·ZMQ 기본값</span></td></tr>
+<tr><td>llm-d</td><td><span class="en">llm-d-inference-scheduler + GAIE EPP + llm-d-kv-cache-manager</span><span class="ko">llm-d-inference-scheduler + GAIE EPP + llm-d-kv-cache-manager</span></td><td><span class="en">renamed llm-d-router; EPP code moved in from GAIE; KV indexer moved into the router repo</span><span class="ko">llm-d-router로 이름 변경, EPP 코드는 GAIE에서 이관, KV indexer도 라우터 레포로 이동</span></td></tr>
+<tr><td>SGLang Router</td><td><span class="en">= SMG, approximate text tree</span><span class="ko">= SMG, approximate 텍스트 트리</span></td><td><span class="en">a new events-only router; the old one lives on as SMG</span><span class="ko">이벤트만 쓰는 새 라우터이며, 옛 라우터는 SMG로 이어진다</span></td></tr>
+</table></div>
+
+<div class="callout c-purple">
+  <span class="tag"><span class="en">Editor's note — not a claim of any project</span><span class="ko">편집자 주 — 각 프로젝트의 주장 아님</span></span>
+  <ul class="en">
+    <li><b>For AMD hardware (our MI250/MI300X work), the practical stack is vLLM + ATOM plugin under an llm-d-style EPP.</b> In plugin mode vLLM still owns KV, so everything in §3.1 applies. ATOM's standalone KV manager matters only if we run ATOM directly.</li>
+    <li><b>Precise prefix routing on our EPP is now low-risk.</b> vLLM, ATOM and SGLang all emit the same event shape, and llm-d-router recomputes keys from tokens, so vLLM's random xxhash seed and sha256-over-pickle default no longer break matching. The remaining requirement is that the router tokenizes exactly as the engine does.</li>
+    <li><b>Infera is AMD's Dynamo-shaped answer, not an llm-d extension.</b> Its agent-specific cost terms (decayed recent load, <code class="inl">cache_control</code> weighting) are worth porting as an EPP scorer; they are small and independent of the rest of Infera.</li>
+    <li><b>Watch the engine contract.</b> If OpenEngine or the SMG protos win, routers will talk gRPC to engines and the HTTP-plus-sidecar P/D path will look dated. Nothing to change yet; both are labeled experimental or prototype outside SMG itself.</li>
+  </ul>
+  <ul class="ko">
+    <li><b>AMD 하드웨어(우리 MI250/MI300X 작업)에서 실용적인 조합은 llm-d식 EPP 아래의 vLLM + ATOM 플러그인이다.</b> 플러그인 모드에서도 KV는 vLLM이 소유하므로 3.1절 내용이 그대로 적용된다. ATOM 자체 KV 매니저는 ATOM을 단독으로 돌릴 때만 의미가 있다.</li>
+    <li><b>우리 EPP에서 precise prefix 라우팅을 켜는 위험은 이제 낮다.</b> vLLM·ATOM·SGLang이 모두 같은 형태의 이벤트를 내고 llm-d-router가 토큰으로 키를 다시 계산하므로, vLLM의 무작위 xxhash 시드와 pickle 위 sha256 기본값이 더는 매칭을 깨지 않는다. 남은 조건은 라우터가 엔진과 똑같이 토크나이즈해야 한다는 점이다.</li>
+    <li><b>Infera는 llm-d 확장이 아니라 AMD판 Dynamo다.</b> 에이전트 전용 비용 항(감쇠하는 최근 부하, <code class="inl">cache_control</code> 가중치)은 EPP scorer로 옮길 가치가 있다. 크기가 작고 Infera 나머지 부분과 독립적이다.</li>
+    <li><b>엔진 계약을 지켜봐야 한다.</b> OpenEngine이나 SMG proto가 자리 잡으면 라우터는 엔진과 gRPC로 통신하게 되고, HTTP + sidecar 방식의 P/D 경로는 낡아 보일 것이다. 아직 바꿀 것은 없다. SMG 자체를 제외하면 둘 다 experimental 또는 prototype 단계다.</li>
+  </ul>
+</div>
+</section>
+
+<section id="s8">
+<h2><span class="num">8</span><span><span class="en">Sources</span><span class="ko">출처</span></span></h2>
+<h4><span class="en">Code (pinned)</span><span class="ko">코드 (고정 SHA)</span></h4>
+<ul class="srcs">
+<li>vLLM <a href="https://github.com/vllm-project/vllm/tree/afee139e11ffa76a02bb426246aa46fb190eca6f">afee139</a> · SGLang <a href="https://github.com/sgl-project/sglang/tree/adda3cac780823613a2cc06d548063242a81ca63">adda3ca</a> · TokenSpeed <a href="https://github.com/lightseekorg/tokenspeed/tree/1120bbb06422b07fe625958d254cead66214b7d9">1120bbb</a> · TensorRT-LLM <a href="https://github.com/NVIDIA/TensorRT-LLM/tree/0c33a133847d56974ea8f55d7586b90ce09d51f2">0c33a13</a> · ATOM <a href="https://github.com/ROCm/ATOM/tree/43abdb4a1b1350409ed9dc6dc7843681541e5035">43abdb4</a> · OpenEngine <a href="https://github.com/ai-dynamo/openengine/tree/0166d57b0601eba4e6a8b20c5012e2ce9f916ddd">0166d57</a></li>
+<li>Dynamo <a href="https://github.com/ai-dynamo/dynamo/tree/6d3e37bb233ce6f4c3bf8db5ea8016aa9529d4c1">6d3e37b</a> · llm-d-router <a href="https://github.com/llm-d/llm-d-router/tree/dd8337b71b83e234c074bf67a2fd39ac8a6c5c36">dd8337b</a> · llm-d <a href="https://github.com/llm-d/llm-d/tree/cf175b6332e67adc056472a56323644a5fa7514c">cf175b6</a> · llm-d-kv-cache <a href="https://github.com/llm-d/llm-d-kv-cache/tree/45559cbfa40c50c6578a1c3eaeee326414f685ed">45559cb</a> · GAIE <a href="https://github.com/kubernetes-sigs/gateway-api-inference-extension/tree/d9fe48d4f357e167a18f0f8de62fc14dbcb224a4">d9fe48d</a> · SMG <a href="https://github.com/smg-project/smg/tree/5f4ef37bccd83d806849f71b3476c5056d3feda0">5f4ef37</a> · Infera <a href="https://github.com/AMD-AGI/Infera/tree/eff92716a79d06803238b99837c6063f4d651381">eff9271</a> · old sgl-router <a href="https://github.com/sgl-project/sglang/tree/1ea6b740a7c9f1e4f813e4f4e8b3084ac18044b8/sgl-router">1ea6b74</a></li>
+</ul>
+<h4><span class="en">Design docs, RFCs, PRs</span><span class="ko">설계 문서, RFC, PR</span></h4>
+<ul class="srcs">
+<li>vLLM prefix caching RFC — <a href="https://github.com/vllm-project/vllm/issues/2614">vllm#2614</a> · design docs <a href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/docs/design/prefix_caching.md">prefix_caching.md</a>, <a href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/docs/design/hybrid_kv_cache_manager.md">hybrid_kv_cache_manager.md</a>, <a href="https://github.com/vllm-project/vllm/blob/afee139e11ffa76a02bb426246aa46fb190eca6f/docs/design/model_runner_v2.md">model_runner_v2.md</a></li>
+<li>ATOM in-tree RFC (declined) — <a href="https://github.com/vllm-project/vllm/issues/33478">vllm#33478</a> · ATOM plugin RFC <a href="https://github.com/ROCm/ATOM/issues/201">ROCm/ATOM#201</a></li>
+<li>TokenSpeed — <a href="https://github.com/lightseekorg/tokenspeed/blob/1120bbb06422b07fe625958d254cead66214b7d9/docs/rfcs/0002-rust-control-plane.md">RFC 0002 Rust control plane</a> · <a href="https://github.com/lightseekorg/tokenspeed/blob/1120bbb06422b07fe625958d254cead66214b7d9/docs/design/cache-concepts.md">cache-concepts.md</a></li>
+<li>TensorRT-LLM — <a href="https://github.com/NVIDIA/TensorRT-LLM/releases/tag/v1.3.0">v1.3.0 release notes</a> · <a href="https://nvidia.github.io/TensorRT-LLM/latest/legacy/tensorrt-backend-removal.html">TensorRT backend removal guide</a> · <a href="https://github.com/NVIDIA/TensorRT-LLM/blob/0c33a133847d56974ea8f55d7586b90ce09d51f2/docs/source/blogs/tech_blog/blog35_KVCacheManagerV2_Redesigning_KV_Cache_Management_in_TensorRT-LLM.md">tech blog 35 (KV manager V2)</a></li>
+<li>OpenEngine — <a href="https://github.com/ai-dynamo/openengine/blob/0166d57b0601eba4e6a8b20c5012e2ce9f916ddd/docs/motivation.md">motivation.md</a> · Dynamo DEP <a href="https://github.com/ai-dynamo/dynamo/issues/10838">#10838</a>, <a href="https://github.com/ai-dynamo/dynamo/issues/21063">#21063</a></li>
+<li>Dynamo — <a href="https://github.com/ai-dynamo/dynamo/blob/6d3e37bb233ce6f4c3bf8db5ea8016aa9529d4c1/docs/fern/pages/developer-guide/knowledge-base/modular-components/router/router-design.md">router-design.md</a> · <a href="https://github.com/ai-dynamo/dynamo/blob/6d3e37bb233ce6f4c3bf8db5ea8016aa9529d4c1/docs/fern/pages/reference/general/releases/deprecations.mdx">deprecations (KVBM)</a></li>
+<li>sglang router lineage — PRs <a href="https://github.com/sgl-project/sglang/pull/14312">#14312</a>, <a href="https://github.com/sgl-project/sglang/pull/25851">#25851</a>, <a href="https://github.com/sgl-project/sglang/pull/50671">#50671</a>, <a href="https://github.com/sgl-project/sglang/pull/50732">#50732</a></li>
+</ul>
+<h4><span class="en">Papers and blogs (vendor claims not reproduced)</span><span class="ko">논문과 블로그 (벤더 수치는 재현하지 않음)</span></h4>
+<ul class="srcs">
+<li>PagedAttention — <a href="https://arxiv.org/abs/2309.06180">arXiv 2309.06180</a> · RadixAttention / SGLang — <a href="https://arxiv.org/abs/2312.07104">arXiv 2312.07104</a></li>
+<li>vLLM V1 alpha — <a href="https://vllm.ai/blog/2025-01-27-v1-alpha-release">vllm.ai blog</a> · SGLang v0.4 — <a href="https://lmsys.org/blog/2024-12-04-sglang-v0-4/">lmsys.org</a> · HiCache — <a href="https://lmsys.org/blog/2025-09-10-sglang-hicache">lmsys.org</a> · Unified Radix Cache — <a href="https://lmsys.org/blog/2026-08-11-unified-radix-cache/">lmsys.org</a></li>
+<li>TokenSpeed launch — <a href="https://lightseek.org/blog/lightseek-tokenspeed.html">lightseek.org</a> · SMG — <a href="https://pytorch.org/blog/lightseek-smg/">pytorch.org blog</a></li>
+<li>Dynamo launch — <a href="https://developer.nvidia.com/blog/introducing-nvidia-dynamo-a-low-latency-distributed-inference-framework-for-scaling-reasoning-ai-models/">NVIDIA blog</a> · llm-d announce — <a href="https://llm-d.ai/blog/llm-d-announce">llm-d.ai</a></li>
+<li>ATOM engine — <a href="https://rocm.blogs.amd.com/software-tools-optimization/atom-inference-engine/README.html">ROCm blog</a> · Infera — <a href="https://rocm.blogs.amd.com/software-tools-optimization/infera-di/README.html">ROCm blog</a>, <a href="https://rocm.docs.amd.com/projects/infera">docs</a></li>
+</ul>
+<p class="muted"><span class="en">Not verified: every performance number in the blogs above (vLLM V1 "1.7×", TokenSpeed vs TRT-LLM, SMG "23% TTFT", Infera "2.7× goodput", Dynamo indexer throughput). Language shares are GitHub byte counts. SGLang's resolved default <code class="inl">page_size</code> for a plain CUDA model, KV-connector support under TRT-LLM V2, and the reason SGLang replaced SMG with its own router were not confirmed in code or writing.</span>
+<span class="ko">검증하지 않은 것: 위 블로그의 성능 수치 전부(vLLM V1 "1.7×", TokenSpeed 대 TRT-LLM, SMG "23% TTFT", Infera "2.7× goodput", Dynamo indexer 처리량). 언어 비율은 GitHub 바이트 집계다. 일반 CUDA 모델에서 SGLang의 최종 기본 <code class="inl">page_size</code>, TRT-LLM V2에서의 KV connector 지원 범위, SGLang이 SMG 대신 자체 라우터를 만든 이유는 코드나 문서로 확인하지 못했다.</span></p>
+</section>
+
+<footer>
+  <span class="en">Inference study note · 2026-12-18 · all repos shallow-cloned and read at the SHAs in the header; line numbers are valid only at those SHAs.</span>
+  <span class="ko">추론 스터디 노트 · 2026-12-18 · 모든 레포는 헤더의 SHA로 받아 읽었고, 줄 번호는 그 SHA에서만 유효하다.</span>
+</footer>
+
+</div>
+<script src="../assets/i18n.js"></script>
+</body>
+</html>
