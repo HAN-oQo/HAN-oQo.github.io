@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FlashAttention and attention kernels — a guide for inference engineers</title>
+<link rel="stylesheet" href="../assets/theme.css">
+<link rel="stylesheet" href="../assets/i18n.css">
+<style>
+  body{line-height:1.7; font-size:16px}
+  .wrap{max-width:900px;margin:0 auto;padding:48px 24px 96px}
+  .crumb{font-size:12.5px;color:var(--muted);margin:0 0 16px}
+  .crumb a{color:var(--muted);text-decoration:none;border-bottom:1px dotted var(--muted)}
+  .crumb a:hover{color:var(--ink)}
+  header.hero{border:1px solid var(--line);border-radius:16px;padding:32px 32px 28px;
+    background:linear-gradient(160deg,#ffffff,#f3f1ea);margin-bottom:32px}
+  .hero h1{margin:0 0 8px;font-size:27px;letter-spacing:-0.01em;line-height:1.3}
+  .hero .lede{font-size:15.5px;color:var(--muted);margin:6px 0}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  .badge{font-size:12.5px;padding:4px 11px;border-radius:999px;background:var(--gray-bg);
+    border:1px solid var(--line);color:var(--muted)}
+  .badge a{color:var(--blue-ink);text-decoration:none;font-weight:600}
+  nav.toc{border:1px solid var(--line);border-radius:12px;background:var(--card);
+    padding:18px 22px;margin-bottom:36px}
+  nav.toc h4{margin:0 0 10px;font-size:13px;color:var(--faint);letter-spacing:0.04em;text-transform:uppercase}
+  nav.toc ol{margin:0;padding-left:22px}
+  nav.toc li{margin:4px 0}
+  nav.toc a{color:var(--ink);text-decoration:none;border-bottom:1px dashed var(--line)}
+  nav.toc a:hover{color:var(--blue-ink)}
+  section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px 30px;margin:20px 0}
+  h2{font-size:21px;margin:0 0 8px;font-weight:700;display:flex;align-items:baseline;gap:10px}
+  h2 .num{font-size:13px;color:#fff;background:var(--blue-ink);border-radius:8px;padding:2px 10px;font-weight:700;flex:none}
+  h3{font-size:16.5px;margin:24px 0 6px;font-weight:600}
+  h4{font-size:14.5px;margin:16px 0 4px;font-weight:600;color:var(--ink)}
+  p{margin:10px 0}
+  p,li,.callout,.figcap{overflow-wrap:anywhere}
+  .muted{color:var(--muted)}
+  pre{background:var(--code-bg);color:var(--code-ink);border-radius:10px;padding:14px 16px;overflow-x:auto;
+    font-family:"SF Mono",Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;margin:12px 0}
+  .eq{background:var(--gray-bg);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:14px 0;
+    font-family:"SF Mono",Menlo,Consolas,monospace;font-size:14px;color:var(--ink);overflow-x:auto;text-align:center;line-height:1.9}
+  .callout{border-radius:10px;padding:14px 16px;margin:14px 0;font-size:15px}
+  .callout .tag{font-weight:700;font-size:12px;letter-spacing:0.04em;text-transform:uppercase;display:block;margin-bottom:4px}
+  .c-blue{background:var(--blue-bg);color:var(--blue-ink)} .c-blue .tag{color:var(--blue-ink)}
+  .c-amber{background:var(--amber-bg);color:var(--amber-ink)} .c-amber .tag{color:var(--amber-ink)}
+  .c-teal{background:var(--teal-bg);color:var(--teal-ink)} .c-teal .tag{color:var(--teal-ink)}
+  .c-purple{background:var(--purple-bg);color:var(--purple-ink)} .c-purple .tag{color:var(--purple-ink)}
+  .c-coral{background:var(--coral-bg);color:var(--coral-ink)} .c-coral .tag{color:var(--coral-ink)}
+  .callout ul,.callout ol{margin:6px 0 2px;padding-left:20px}
+  .callout li{margin:4px 0}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+  th{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.03em;background:#fafbfd}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  tr.hl td{background:var(--amber-bg)}
+  code.inl{background:var(--blue-bg);color:var(--blue-ink);padding:1px 6px;border-radius:5px;font-size:13px;
+    font-family:"SF Mono",Menlo,Consolas,monospace}
+  a.src{color:var(--blue-ink);text-decoration:none;border-bottom:1px dotted var(--blue-bd)}
+  .post-meta{font-size:12px;color:var(--faint);margin:6px 0 0;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin:16px 0}
+  @media(max-width:680px){.grid2,.grid3{grid-template-columns:1fr}}
+  .mini{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fafbfd}
+  .mini h4{margin:0 0 6px;font-size:13.5px}
+  .mini p{margin:0;font-size:13px;color:var(--muted)}
+  blockquote.q{border-left:3px solid var(--blue-bd);background:var(--blue-bg);margin:14px 0;
+    padding:11px 16px;border-radius:0 10px 10px 0;font-size:14px;color:var(--blue-ink)}
+  blockquote.q p{margin:0;font-style:italic}
+  blockquote.q cite{display:block;margin-top:7px;font-style:normal;font-size:12px;color:var(--muted)}
+  blockquote.q cite a{color:var(--blue-ink);text-decoration:none;border-bottom:1px dotted var(--blue-bd)}
+  svg.fig{margin:16px 0 4px;display:block;max-width:100%;height:auto}
+  .figcap{font-size:12.5px;color:var(--faint);margin:0 0 14px;text-align:center}
+  ul.srcs{font-size:13px;line-height:1.5;padding-left:20px}
+  ul.srcs li{margin:5px 0}
+  ul.srcs a{color:var(--blue-ink);text-decoration:none;border-bottom:1px dotted var(--blue-bd);word-break:break-all}
+  footer{color:var(--faint);font-size:13px;text-align:center;margin-top:40px;border-top:1px solid var(--line);padding-top:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<p class="crumb"><a href="../">←
+  <span class="en">Home</span><span class="ko">홈</span>
+</a> · <a href="./"><span class="en">Learn</span><span class="ko">기초·학습</span></a></p>
+
+<header class="hero">
+  <h1>
+    <span class="en">FlashAttention and attention kernels — a guide for inference engineers</span>
+    <span class="ko">FlashAttention과 어텐션 커널: 추론 엔지니어를 위한 기초</span>
+  </h1>
+  <p class="lede">
+    <span class="en">Attention is cheap in FLOPs and expensive in bytes. This note shows why, how FlashAttention fixes it with tiling and an online softmax, and what changes when the same idea meets decode, paged KV caches and the backends inside vLLM and SGLang.</span>
+    <span class="ko">어텐션은 연산량보다 메모리 이동이 비싸다. 그 이유와 FlashAttention이 타일링과 온라인 softmax로 이를 푸는 방법을 보고, 같은 아이디어가 decode, paged KV 캐시, vLLM·SGLang 백엔드에서 어떻게 쓰이는지 정리한다.</span>
+  </p>
+  <div class="meta">
+    <span class="badge"><a href="https://arxiv.org/abs/2205.14135">FlashAttention · arXiv:2205.14135</a></span>
+    <span class="badge"><a href="https://arxiv.org/abs/2307.08691">FA-2 · arXiv:2307.08691</a></span>
+    <span class="badge"><a href="https://arxiv.org/abs/2407.08608">FA-3 · arXiv:2407.08608</a></span>
+    <span class="badge"><span class="en">concept explainer</span><span class="ko">개념 정리</span></span>
+  </div>
+  <p class="post-meta"><time datetime="2026-12-27">2026-12-27</time></p>
+</header>
+
+<nav class="toc">
+  <h4><span class="en">Contents</span><span class="ko">목차</span></h4>
+  <ol>
+    <li><a href="#s1"><span class="en">Standard attention is memory-bound, not compute-bound</span><span class="ko">표준 어텐션은 연산이 아니라 메모리에 묶인다</span></a></li>
+    <li><a href="#s2"><span class="en">FlashAttention: tiles plus an online softmax</span><span class="ko">FlashAttention: 타일과 온라인 softmax</span></a></li>
+    <li><a href="#s3"><span class="en">FlashAttention-2 and -3: keeping the Tensor Cores busy</span><span class="ko">FlashAttention-2와 -3: Tensor Core를 쉬지 않게 하기</span></a></li>
+    <li><a href="#s4"><span class="en">Inference: prefill, decode, split-KV and paged KV</span><span class="ko">추론에서는: prefill, decode, split-KV, paged KV</span></a></li>
+    <li><a href="#s5"><span class="en">What vLLM and SGLang actually run</span><span class="ko">vLLM과 SGLang은 실제로 무엇을 돌리나</span></a></li>
+    <li><a href="#s6"><span class="en">Rule of thumb: when does attention dominate a step?</span><span class="ko">어림 계산: 언제 어텐션이 스텝을 지배하나</span></a></li>
+    <li><a href="#sources"><span class="en">Sources</span><span class="ko">출처</span></a></li>
+  </ol>
+</nav>
+
+<div class="callout c-blue">
+  <span class="tag"><span class="en">summary</span><span class="ko">요약</span></span>
+  <ul class="en">
+    <li>Naive attention writes the N×N score matrix to HBM and reads it back. That traffic, not the matmuls, sets the runtime.</li>
+    <li>FlashAttention keeps tiles of Q, K, V in on-chip SRAM and merges partial softmaxes with a running max and sum, so S and P never touch HBM. The result is exact.</li>
+    <li>FA-2 and FA-3 keep the same math and re-schedule the work so Tensor Cores stay busy (better partitioning, then Hopper asynchrony and FP8).</li>
+    <li>In serving, decode attention is a matrix-vector product over the KV cache. Its cost is KV bytes, so split-KV, paging, GQA/MLA and FP8 KV are the levers.</li>
+  </ul>
+  <ul class="ko">
+    <li>단순한 어텐션은 N×N 점수 행렬을 HBM에 썼다가 다시 읽는다. 실행 시간을 정하는 것은 행렬곱이 아니라 이 메모리 이동이다.</li>
+    <li>FlashAttention은 Q, K, V 타일을 칩 위 SRAM에 두고 부분 softmax를 누적 최댓값과 합으로 합친다. 그래서 S와 P가 HBM에 가지 않고, 결과는 근사 없이 정확하다.</li>
+    <li>FA-2와 FA-3는 수학은 그대로 두고 작업 배치를 바꿔 Tensor Core 가동률을 올린다. FA-2는 작업 분할을, FA-3는 Hopper의 비동기 실행과 FP8을 쓴다.</li>
+    <li>서빙의 decode 어텐션은 KV 캐시 위의 행렬-벡터 곱이다. 비용은 KV 바이트 수가 정하므로 split-KV, 페이징, GQA/MLA, FP8 KV가 핵심 수단이다.</li>
+  </ul>
+</div>
+
+<h3 style="margin-top:26px"><span class="en">Glossary</span><span class="ko">용어집</span></h3>
+<div class="grid3">
+  <div class="mini"><h4>HBM</h4><p><span class="en">The GPU's main memory: large (tens of GB) but far from the cores.</span><span class="ko">GPU의 주 메모리. 수십 GB로 크지만 연산 장치에서 멀다.</span></p></div>
+  <div class="mini"><h4><span class="en">SRAM / shared memory</span><span class="ko">SRAM / 공유 메모리</span></h4><p><span class="en">Small on-chip memory per SM (hundreds of KB), about 10× faster than HBM.</span><span class="ko">SM마다 있는 수백 KB짜리 칩 위 메모리. HBM보다 한 자릿수 빠르다.</span></p></div>
+  <div class="mini"><h4><span class="en">memory-bound</span><span class="ko">메모리 바운드</span></h4><p><span class="en">Runtime is set by bytes moved, not by arithmetic done.</span><span class="ko">실행 시간이 연산량이 아니라 옮긴 바이트 수로 정해지는 상태.</span></p></div>
+  <div class="mini"><h4><span class="en">online softmax</span><span class="ko">온라인 softmax</span></h4><p><span class="en">Softmax computed block by block, keeping a running max and sum and rescaling.</span><span class="ko">누적 최댓값과 합을 들고 다니며 블록 단위로 계산하는 softmax.</span></p></div>
+  <div class="mini"><h4><span class="en">KV cache</span><span class="ko">KV 캐시</span></h4><p><span class="en">Stored keys and values of past tokens, re-read at every decode step.</span><span class="ko">이전 토큰의 key와 value를 저장해 둔 것. decode 스텝마다 다시 읽는다.</span></p></div>
+  <div class="mini"><h4><span class="en">split-KV</span><span class="ko">split-KV</span></h4><p><span class="en">Cut one sequence's KV into chunks, attend to each in parallel, then merge.</span><span class="ko">한 시퀀스의 KV를 조각내 병렬로 어텐션한 뒤 결과를 합치는 방식.</span></p></div>
+</div>
+
+<!-- ============ 1 ============ -->
+<section id="s1">
+  <h2><span class="num">1</span>
+    <span class="en">Standard attention is memory-bound, not compute-bound</span>
+    <span class="ko">표준 어텐션은 연산이 아니라 메모리에 묶인다</span>
+  </h2>
+
+  <h3><span class="en">1.1 Three steps, two big matrices</span><span class="ko">1.1 세 단계와 커다란 행렬 두 개</span></h3>
+  <p class="en">For one head with sequence length N and head dimension d, attention is three steps. Q, K, V and the output O are N×d. The middle matrices S and P are N×N.</p>
+  <p class="ko">시퀀스 길이 N, head 차원 d인 head 하나에서 어텐션은 세 단계다. Q, K, V와 출력 O는 N×d이고, 가운데 행렬 S와 P는 N×N이다.</p>
+  <div class="eq">S = Q·Kᵀ / √d &nbsp;(N×N) &nbsp;→&nbsp; P = softmax(S) row-wise &nbsp;(N×N) &nbsp;→&nbsp; O = P·V &nbsp;(N×d)</div>
+  <p class="en">A straightforward implementation runs each step as its own kernel. Every kernel reads its input from HBM and writes its output back, so S is written, read, P is written, read. FlashAttention calls this "standard attention" (Algorithm 0).</p>
+  <p class="ko">단순한 구현은 단계마다 커널을 따로 돌린다. 커널은 입력을 HBM에서 읽고 출력을 HBM에 다시 쓰므로 S를 쓰고 읽고, P를 쓰고 읽는다. FlashAttention 논문은 이것을 "standard attention"(Algorithm 0)이라 부른다.</p>
+  <blockquote class="q">
+    <p>"Standard attention implementations materialize the matrices S and P to HBM, which takes O(N²) memory."</p>
+    <cite>— FlashAttention §2.2 · <a href="https://arxiv.org/html/2205.14135#S2.SS2">원문 보기 (§2.2)</a></cite>
+  </blockquote>
+
+<svg class="fig" viewBox="0 0 760 250" role="img" aria-label="Standard attention: three kernels, each round-tripping the N by N matrix through HBM">
+  <style>.t{font:600 12px -apple-system,sans-serif;fill:var(--ink)}.k{font:10.5px -apple-system,sans-serif;fill:var(--muted)}.kb{font:600 10.5px -apple-system,sans-serif;fill:var(--ink)}</style>
+  <text x="20" y="18" class="t">Standard attention (Algorithm 0): every step round-trips through HBM</text>
+  <rect x="20" y="34" width="720" height="58" rx="8" fill="var(--purple-bg)" stroke="var(--purple-bd)"/>
+  <text x="32" y="52" class="kb">HBM (slow, large)</text>
+  <rect x="40" y="60" width="70" height="24" rx="4" fill="var(--card)" stroke="var(--gray-bd)"/><text x="75" y="76" class="k" text-anchor="middle">Q, K (N×d)</text>
+  <rect x="230" y="60" width="90" height="24" rx="4" fill="var(--coral-bg)" stroke="var(--coral-bd)"/><text x="275" y="76" class="kb" text-anchor="middle">S (N×N)</text>
+  <rect x="440" y="60" width="90" height="24" rx="4" fill="var(--coral-bg)" stroke="var(--coral-bd)"/><text x="485" y="76" class="kb" text-anchor="middle">P (N×N)</text>
+  <rect x="560" y="60" width="60" height="24" rx="4" fill="var(--card)" stroke="var(--gray-bd)"/><text x="590" y="76" class="k" text-anchor="middle">V (N×d)</text>
+  <rect x="650" y="60" width="70" height="24" rx="4" fill="var(--card)" stroke="var(--gray-bd)"/><text x="685" y="76" class="k" text-anchor="middle">O (N×d)</text>
+  <rect x="20" y="150" width="720" height="58" rx="8" fill="var(--green-bg)" stroke="var(--green-bd)"/>
+  <text x="32" y="168" class="kb">SRAM / registers (fast, tiny) — compute happens here</text>
+  <rect x="110" y="176" width="110" height="24" rx="4" fill="var(--card)" stroke="var(--green-bd)"/><text x="165" y="192" class="k" text-anchor="middle">kernel 1: QKᵀ</text>
+  <rect x="320" y="176" width="110" height="24" rx="4" fill="var(--card)" stroke="var(--green-bd)"/><text x="375" y="192" class="k" text-anchor="middle">kernel 2: softmax</text>
+  <rect x="540" y="176" width="110" height="24" rx="4" fill="var(--card)" stroke="var(--green-bd)"/><text x="595" y="192" class="k" text-anchor="middle">kernel 3: PV</text>
+  <g stroke="var(--blue-ink)" stroke-width="1.5" fill="none">
+    <path d="M75 84 L150 176"/><path d="M190 176 L265 84"/>
+    <path d="M285 84 L355 176"/><path d="M400 176 L475 84"/>
+    <path d="M495 84 L570 176"/><path d="M590 84 L590 176"/><path d="M630 176 L685 84"/>
+  </g>
+  <g stroke="var(--red)" stroke-width="2.5" fill="none" opacity="0.55">
+    <path d="M190 176 L265 84"/><path d="M285 84 L355 176"/><path d="M400 176 L475 84"/><path d="M495 84 L570 176"/>
+  </g>
+  <text x="20" y="232" class="k">Red arrows: 4 passes over an N×N matrix (write S, read S, write P, read P). With N = 4096 in FP16 that is 4 × 33.5 MB per head.</text>
+</svg>
+  <p class="figcap"><span class="en">Fig. 1. Data flow of standard attention. Drawn from FlashAttention Algorithm 0 (§2.2).</span><span class="ko">그림 1. 표준 어텐션의 데이터 흐름. FlashAttention Algorithm 0(§2.2)을 그림으로 옮겼다.</span></p>
+
+  <h3><span class="en">1.2 The GPU memory hierarchy, in numbers</span><span class="ko">1.2 숫자로 보는 GPU 메모리 계층</span></h3>
+  <p class="en">The fast memory is tiny and the big memory is slow. The table uses numbers stated in the FlashAttention papers themselves.</p>
+  <p class="ko">빠른 메모리는 아주 작고 큰 메모리는 느리다. 표의 숫자는 FlashAttention 논문들에 적힌 값이다.</p>
+  <table>
+    <thead><tr><th>GPU</th><th><span class="en">level</span><span class="ko">계층</span></th><th class="num"><span class="en">capacity</span><span class="ko">용량</span></th><th class="num"><span class="en">bandwidth</span><span class="ko">대역폭</span></th><th><span class="en">source</span><span class="ko">출처</span></th></tr></thead>
+    <tbody>
+      <tr><td>A100</td><td>HBM</td><td class="num">40–80 GB</td><td class="num">1.5–2.0 TB/s</td><td>FA-1 §2.1</td></tr>
+      <tr><td>A100</td><td>SRAM</td><td class="num">192 KB × 108 SM</td><td class="num">~19 TB/s</td><td>FA-1 §2.1</td></tr>
+      <tr><td>H100 SXM5</td><td>HBM (GMEM)</td><td class="num">80 GiB</td><td class="num">3.35 TB/s</td><td>FA-3 Table 1</td></tr>
+      <tr><td>H100 SXM5</td><td>L2</td><td class="num">50 MiB</td><td class="num">12 TB/s</td><td>FA-3 Table 1</td></tr>
+      <tr><td>H100 SXM5</td><td>SMEM</td><td class="num">228 KiB / SM</td><td class="num">31 TB/s (GPU)</td><td>FA-3 Table 1</td></tr>
+      <tr><td>H100 SXM5</td><td><span class="en">FP16 matmul</span><span class="ko">FP16 행렬곱</span></td><td class="num">—</td><td class="num">989 TFLOPS</td><td>FA-3 §3.1</td></tr>
+    </tbody>
+  </table>
+  <blockquote class="q">
+    <p>"the A100 GPU has 40-80GB of high bandwidth memory (HBM) with bandwidth 1.5-2.0TB/s and 192KB of on-chip SRAM per each of 108 streaming multiprocessors with bandwidth estimated around 19TB/s"</p>
+    <cite>— FlashAttention §2.1 · <a href="https://arxiv.org/html/2205.14135#S2.SS1">원문 보기 (§2.1)</a></cite>
+  </blockquote>
+  <p class="en">A handy ratio: on H100, 989 TFLOPS ÷ 3.35 TB/s ≈ <b>295 FLOPs per byte</b>. A kernel that does fewer FLOPs than that per byte it reads from HBM is memory-bound.</p>
+  <p class="ko">기억해 둘 비율이 있다. H100에서 989 TFLOPS ÷ 3.35 TB/s ≈ <b>바이트당 295 FLOP</b>이다. HBM에서 읽는 바이트당 연산이 이보다 적은 커널은 메모리 바운드다.</p>
+
+  <h3><span class="en">1.3 Worked example: one head, N = 4096</span><span class="ko">1.3 계산 예시: head 하나, N = 4096</span></h3>
+  <p class="en">Take N = 4096, d = 128, FP16 (2 bytes), one head, and the H100 numbers above.</p>
+  <p class="ko">N = 4096, d = 128, FP16(2바이트), head 하나에 위 H100 숫자를 넣어 보자.</p>
+  <table>
+    <thead><tr><th><span class="en">quantity</span><span class="ko">항목</span></th><th><span class="en">formula</span><span class="ko">식</span></th><th class="num"><span class="en">value</span><span class="ko">값</span></th><th class="num"><span class="en">time on H100</span><span class="ko">H100 시간</span></th></tr></thead>
+    <tbody>
+      <tr><td><span class="en">matmul FLOPs (QKᵀ + PV)</span><span class="ko">행렬곱 FLOP (QKᵀ + PV)</span></td><td>2·N²·d × 2</td><td class="num">8.6 GFLOP</td><td class="num">≈ 8.7 µs</td></tr>
+      <tr class="hl"><td><span class="en">S/P traffic (standard)</span><span class="ko">S/P 이동량 (표준)</span></td><td>4 × N² × 2 B</td><td class="num">134 MB</td><td class="num">≈ 40 µs</td></tr>
+      <tr><td><span class="en">Q, K, V, O traffic</span><span class="ko">Q, K, V, O 이동량</span></td><td>4 × N·d × 2 B</td><td class="num">4.2 MB</td><td class="num">≈ 1.3 µs</td></tr>
+    </tbody>
+  </table>
+  <p class="en">The N×N round trips take about 4.6× longer than the math. That is the gap FlashAttention closes: if S and P never leave the chip, only the 4.2 MB of Q, K, V, O must cross HBM and the kernel becomes compute-bound. (Back-of-envelope: ignores softmax arithmetic, causal masking and caching in L2.)</p>
+  <p class="ko">N×N 왕복이 연산보다 약 4.6배 오래 걸린다. FlashAttention이 메우는 차이가 바로 이것이다. S와 P가 칩을 떠나지 않으면 HBM을 지나는 것은 Q, K, V, O의 4.2 MB뿐이고 커널은 연산 바운드가 된다. (어림 계산이다. softmax 연산, causal mask, L2 캐시 효과는 뺐다.)</p>
+</section>
+
+<!-- ============ 2 ============ -->
+<section id="s2">
+  <h2><span class="num">2</span>
+    <span class="en">FlashAttention: tiles plus an online softmax</span>
+    <span class="ko">FlashAttention: 타일과 온라인 softmax</span>
+  </h2>
+  <p class="en">The fix is to fuse all three steps into one kernel and never write S or P to HBM. Two pieces make that possible: <b>tiling</b> (work on blocks that fit in SRAM) and an <b>online softmax</b> (finish the row-wise softmax without seeing the whole row at once).</p>
+  <p class="ko">해법은 세 단계를 커널 하나로 합치고 S와 P를 HBM에 아예 쓰지 않는 것이다. 이를 가능하게 하는 두 요소가 <b>타일링</b>(SRAM에 들어가는 블록 단위로 계산)과 <b>온라인 softmax</b>(행 전체를 한 번에 보지 않고도 행 단위 softmax를 끝내는 방법)다.</p>
+  <blockquote class="q">
+    <p>"The main idea is that we split the inputs Q, K, V into blocks, load them from slow HBM to fast SRAM, then compute the attention output with respect to those blocks. By scaling the output of each block by the right normalization factor before adding them up, we get the correct result at the end."</p>
+    <cite>— FlashAttention §3.1 · <a href="https://arxiv.org/html/2205.14135#S3.SS1">원문 보기 (§3.1)</a></cite>
+  </blockquote>
+
+<svg class="fig" viewBox="0 0 760 270" role="img" aria-label="FlashAttention tiling: a Q tile stays in SRAM while K and V tiles stream through; running max, sum and output are updated per tile">
+  <style>.t{font:600 12px -apple-system,sans-serif;fill:var(--ink)}.k{font:10.5px -apple-system,sans-serif;fill:var(--muted)}.kb{font:600 10.5px -apple-system,sans-serif;fill:var(--ink)}</style>
+  <text x="20" y="18" class="t">One thread block, one Q tile: stream K/V tiles, keep (m, ℓ, Õ) on chip</text>
+  <rect x="20" y="34" width="250" height="200" rx="8" fill="var(--purple-bg)" stroke="var(--purple-bd)"/>
+  <text x="32" y="52" class="kb">HBM</text>
+  <rect x="40" y="62" width="60" height="150" rx="4" fill="var(--card)" stroke="var(--gray-bd)"/><text x="70" y="226" class="k" text-anchor="middle">Q</text>
+  <rect x="40" y="62" width="60" height="30" rx="2" fill="var(--blue-bg)" stroke="var(--blue-bd)"/><text x="70" y="81" class="k" text-anchor="middle">Qᵢ</text>
+  <rect x="120" y="62" width="60" height="150" rx="4" fill="var(--card)" stroke="var(--gray-bd)"/><text x="150" y="226" class="k" text-anchor="middle">K</text>
+  <rect x="190" y="62" width="60" height="150" rx="4" fill="var(--card)" stroke="var(--gray-bd)"/><text x="220" y="226" class="k" text-anchor="middle">V</text>
+  <g fill="var(--amber-bg)" stroke="var(--amber-bd)">
+    <rect x="120" y="62" width="60" height="30"/><rect x="120" y="92" width="60" height="30"/><rect x="120" y="122" width="60" height="30"/><rect x="120" y="152" width="60" height="30"/><rect x="120" y="182" width="60" height="30"/>
+    <rect x="190" y="62" width="60" height="30"/><rect x="190" y="92" width="60" height="30"/><rect x="190" y="122" width="60" height="30"/><rect x="190" y="152" width="60" height="30"/><rect x="190" y="182" width="60" height="30"/>
+  </g>
+  <text x="150" y="81" class="k" text-anchor="middle">K₁</text><text x="150" y="111" class="k" text-anchor="middle">K₂</text><text x="150" y="141" class="k" text-anchor="middle">…</text>
+  <text x="220" y="81" class="k" text-anchor="middle">V₁</text><text x="220" y="111" class="k" text-anchor="middle">V₂</text><text x="220" y="141" class="k" text-anchor="middle">…</text>
+  <rect x="340" y="34" width="400" height="200" rx="8" fill="var(--green-bg)" stroke="var(--green-bd)"/>
+  <text x="352" y="52" class="kb">SRAM / registers (one SM)</text>
+  <rect x="360" y="64" width="70" height="28" rx="4" fill="var(--blue-bg)" stroke="var(--blue-bd)"/><text x="395" y="82" class="k" text-anchor="middle">Qᵢ (stays)</text>
+  <rect x="445" y="64" width="80" height="28" rx="4" fill="var(--amber-bg)" stroke="var(--amber-bd)"/><text x="485" y="82" class="k" text-anchor="middle">Kⱼ, Vⱼ (stream)</text>
+  <text x="360" y="116" class="k">for j = 1 … T:</text>
+  <text x="376" y="134" class="k">Sᵢⱼ = Qᵢ Kⱼᵀ  (small tile, never leaves chip)</text>
+  <text x="376" y="152" class="k">m_new = max(m, rowmax(Sᵢⱼ))</text>
+  <text x="376" y="170" class="k">ℓ = e^(m − m_new)·ℓ + rowsum(e^(Sᵢⱼ − m_new))</text>
+  <text x="376" y="188" class="k">Õ = e^(m − m_new)·Õ + e^(Sᵢⱼ − m_new)·Vⱼ ;  m = m_new</text>
+  <text x="360" y="212" class="kb">end: Oᵢ = Õ / ℓ  → write once to HBM</text>
+  <g stroke="var(--blue-ink)" stroke-width="1.5" fill="none">
+    <path d="M100 77 L360 77"/><path d="M250 92 L445 80"/><path d="M180 92 L445 80"/>
+  </g>
+  <path d="M430 216 C 300 250, 200 250, 70 214" stroke="var(--green-ink)" stroke-width="1.5" fill="none"/>
+  <text x="250" y="258" class="k" text-anchor="middle">only Oᵢ (N×d total) goes back to HBM</text>
+</svg>
+  <p class="figcap"><span class="en">Fig. 2. Tiled attention with a running softmax. Loop order as in FA-2 (outer loop over Q tiles), after FA-1 Algorithm 1 and FA-2 §3.1.</span><span class="ko">그림 2. 누적 softmax를 쓰는 타일 어텐션. 루프 순서는 FA-2(바깥 루프가 Q 타일)를 따랐다. FA-1 Algorithm 1과 FA-2 §3.1 기반.</span></p>
+
+  <h3><span class="en">2.1 Online softmax, worked by hand</span><span class="ko">2.1 온라인 softmax를 손으로 계산해 보기</span></h3>
+  <p class="en">Softmax needs the row maximum (for numerical safety) and the row sum, which seem to require the whole row. The trick: keep a running max m and running sum ℓ, and whenever a new block raises the max, <b>rescale</b> what you already accumulated by e^(m_old − m_new).</p>
+  <p class="ko">softmax에는 수치 안정성을 위한 행 최댓값과 행 합이 필요하고, 얼핏 보면 행 전체가 있어야 할 것 같다. 요령은 누적 최댓값 m과 누적 합 ℓ을 들고 다니다가, 새 블록이 최댓값을 올리면 그때까지 쌓은 값을 e^(m_old − m_new)로 <b>다시 스케일</b>하는 것이다.</p>
+  <p class="en">One query row, four keys split into two blocks. Scores x = [1, 3 | 2, 5]. To keep it readable, each value vector is a single number: v = [10, 20 | 30, 40].</p>
+  <p class="ko">query 한 행과 key 4개를 블록 2개로 나눈 예시다. 점수는 x = [1, 3 | 2, 5]이다. 읽기 쉽도록 value 벡터를 숫자 하나로 두면 v = [10, 20 | 30, 40]이다.</p>
+  <table>
+    <thead><tr><th><span class="en">step</span><span class="ko">단계</span></th><th class="num">m</th><th class="num">ℓ</th><th class="num"><span class="en">Õ (un-normalized)</span><span class="ko">Õ (정규화 전)</span></th></tr></thead>
+    <tbody>
+      <tr><td><span class="en">block 1: x = [1, 3]</span><span class="ko">블록 1: x = [1, 3]</span></td><td class="num">3</td><td class="num">e⁻² + e⁰ = 1.1353</td><td class="num">0.1353·10 + 1·20 = 21.353</td></tr>
+      <tr><td><span class="en">block 2 arrives: max 5 &gt; 3, scale old by e^(3−5) = 0.1353</span><span class="ko">블록 2 도착: 최댓값 5 &gt; 3, 기존 값에 e^(3−5) = 0.1353을 곱한다</span></td><td class="num">5</td><td class="num">1.1353·0.1353 + e⁻³ + e⁰ = 1.2034</td><td class="num">21.353·0.1353 + 0.0498·30 + 1·40 = 44.383</td></tr>
+      <tr class="hl"><td><span class="en">finish: O = Õ / ℓ</span><span class="ko">마무리: O = Õ / ℓ</span></td><td class="num"></td><td class="num"></td><td class="num">44.383 / 1.2034 = <b>36.881</b></td></tr>
+    </tbody>
+  </table>
+  <p class="en">Computing softmax over all four scores at once gives weights [0.0152, 0.1125, 0.0414, 0.8310] and output 36.881, the same number. The blockwise result is exact, not an approximation. The FlashAttention paper writes the same identity for two blocks x⁽¹⁾, x⁽²⁾:</p>
+  <p class="ko">점수 네 개로 softmax를 한 번에 계산하면 가중치가 [0.0152, 0.1125, 0.0414, 0.8310]이고 출력은 36.881로 똑같다. 블록 단위 결과는 근사가 아니라 정확한 값이다. FlashAttention 논문은 블록 두 개 x⁽¹⁾, x⁽²⁾에 대해 같은 항등식을 이렇게 쓴다.</p>
+  <div class="eq">m(x) = max(m(x⁽¹⁾), m(x⁽²⁾)) &nbsp;&nbsp; ℓ(x) = e^(m(x⁽¹⁾)−m(x))·ℓ(x⁽¹⁾) + e^(m(x⁽²⁾)−m(x))·ℓ(x⁽²⁾)</div>
+  <blockquote class="q">
+    <p>"Therefore if we keep track of some extra statistics (m(x), ℓ(x)), we can compute softmax one block at a time."</p>
+    <cite>— FlashAttention §3.1 · <a href="https://arxiv.org/html/2205.14135#S3.SS1">원문 보기 (§3.1)</a></cite>
+  </blockquote>
+  <p class="en">Keep this merge rule in mind. Split-KV decoding in §4 uses exactly the same formula to combine partial results from different thread blocks.</p>
+  <p class="ko">이 합치기 규칙을 기억해 두자. §4의 split-KV decode가 서로 다른 thread block의 부분 결과를 합칠 때 똑같은 식을 쓴다.</p>
+
+  <h3><span class="en">2.2 The IO-complexity result</span><span class="ko">2.2 IO 복잡도 결과</span></h3>
+  <p class="en">The paper counts HBM accesses rather than FLOPs. With SRAM size M:</p>
+  <p class="ko">논문은 FLOP 대신 HBM 접근 횟수를 센다. SRAM 크기를 M이라 하면 다음과 같다.</p>
+  <table>
+    <thead><tr><th><span class="en">algorithm</span><span class="ko">알고리즘</span></th><th><span class="en">HBM accesses</span><span class="ko">HBM 접근</span></th><th><span class="en">extra memory</span><span class="ko">추가 메모리</span></th></tr></thead>
+    <tbody>
+      <tr><td><span class="en">standard (Alg. 0)</span><span class="ko">표준 (Alg. 0)</span></td><td>Θ(N·d + N²)</td><td>O(N²)</td></tr>
+      <tr class="hl"><td>FlashAttention (Alg. 1)</td><td>Θ(N²·d²/M)</td><td>O(N)</td></tr>
+    </tbody>
+  </table>
+  <blockquote class="q">
+    <p>"For typical values of d (64-128) and M (around 100KB), d² is many times smaller than M, and thus FlashAttention requires many times fewer HBM accesses than standard implementation."</p>
+    <cite>— FlashAttention §3.2, Theorem 2 · <a href="https://arxiv.org/html/2205.14135#S3.SS2">원문 보기 (§3.2)</a></cite>
+  </blockquote>
+  <p class="en">Plugging in the paper's "around 100KB" as M ≈ 100K: for d = 128, d² = 16,384, so the N² term shrinks by M/d² ≈ 6×. For d = 64 it is about 24×. The paper also proves a lower bound: no exact algorithm does asymptotically better for all SRAM sizes (Proposition 3).</p>
+  <p class="ko">논문이 말한 "around 100KB"를 M ≈ 10만으로 넣어 보면, d = 128일 때 d² = 16,384이므로 N² 항이 M/d² ≈ 6분의 1로 줄어든다. d = 64면 약 24분의 1이다. 논문은 하한도 증명한다. 모든 SRAM 크기에서 점근적으로 이보다 나은 정확한 알고리즘은 없다(Proposition 3).</p>
+
+  <h3><span class="en">2.3 Recomputation (training only, briefly)</span><span class="ko">2.3 재계산 (학습 전용, 간단히)</span></h3>
+  <p class="en">The backward pass normally needs S and P. FlashAttention stores only O and the per-row statistics (m, ℓ) and recomputes S and P tile by tile in the backward pass. It does more FLOPs but runs faster because it moves fewer bytes. Inference has no backward pass, so for serving the takeaway is simpler: <b>the forward kernel keeps only O(N) state per head besides its inputs and output</b>.</p>
+  <p class="ko">역전파에는 보통 S와 P가 필요하다. FlashAttention은 O와 행별 통계 (m, ℓ)만 저장하고, 역전파에서 S와 P를 타일 단위로 다시 계산한다. FLOP은 늘지만 옮기는 바이트가 줄어서 더 빠르다. 추론에는 역전파가 없으므로 서빙 관점의 결론은 더 단순하다. <b>forward 커널은 입력과 출력 외에 head당 O(N) 상태만 가진다</b>.</p>
+  <blockquote class="q">
+    <p>"even with more FLOPs, our recomputation speeds up the backward pass due to reduced HBM accesses"</p>
+    <cite>— FlashAttention §3.1 · <a href="https://arxiv.org/html/2205.14135#S3.SS1">원문 보기 (§3.1)</a></cite>
+  </blockquote>
+</section>
+
+<!-- ============ 3 ============ -->
+<section id="s3">
+  <h2><span class="num">3</span>
+    <span class="en">FlashAttention-2 and -3: keeping the Tensor Cores busy</span>
+    <span class="ko">FlashAttention-2와 -3: Tensor Core를 쉬지 않게 하기</span>
+  </h2>
+  <p class="en">FA-1 solved the memory problem, but it still ran far below matmul speed. The follow-ups keep the same math and fix <i>scheduling</i>.</p>
+  <p class="ko">FA-1은 메모리 문제를 풀었지만 여전히 행렬곱 속도에 한참 못 미쳤다. 후속 버전은 수학은 그대로 두고 <i>스케줄링</i>을 고친다.</p>
+
+  <table>
+    <thead><tr><th></th><th><span class="en">problem it attacks</span><span class="ko">겨냥한 문제</span></th><th><span class="en">main techniques</span><span class="ko">핵심 기법</span></th><th><span class="en">reported result</span><span class="ko">논문이 보고한 결과</span></th></tr></thead>
+    <tbody>
+      <tr><td><b>FA-1</b><br><span class="muted">2022</span></td><td><span class="en">N×N HBM traffic</span><span class="ko">N×N HBM 이동량</span></td><td><span class="en">tiling, online softmax, recomputation, one fused kernel</span><span class="ko">타일링, 온라인 softmax, 재계산, 커널 하나로 융합</span></td><td><span class="en">e.g. 3× speedup on GPT-2 (seq 1K) training</span><span class="ko">예: GPT-2(시퀀스 1K) 학습 3배 가속</span></td></tr>
+      <tr><td><b>FA-2</b><br><span class="muted">2023</span></td><td><span class="en">only 25–40% of peak FLOPs/s on A100</span><span class="ko">A100에서 이론 최대 FLOPs/s의 25–40%에 그침</span></td><td><span class="en">fewer non-matmul FLOPs, parallelize over sequence length, split Q (not K) across warps</span><span class="ko">비행렬곱 FLOP 축소, 시퀀스 길이 방향 병렬화, warp 사이에 K 대신 Q를 분할</span></td><td><span class="en">~2× over FA-1, 50–73% of peak on A100</span><span class="ko">FA-1 대비 약 2배, A100 최대치의 50–73%</span></td></tr>
+      <tr><td><b>FA-3</b><br><span class="muted">2024</span></td><td><span class="en">FA-2 reaches only 35% on H100</span><span class="ko">FA-2가 H100에서 35%에 그침</span></td><td><span class="en">warp specialization with TMA + WGMMA, ping-pong and intra-warpgroup overlap, FP8 with block quantization and incoherent processing</span><span class="ko">TMA·WGMMA 기반 warp 특화, ping-pong과 warpgroup 내부 겹치기, block 양자화와 incoherent processing을 곁들인 FP8</span></td><td><span class="en">1.5–2.0× on H100, FP16 up to 740 TFLOPs/s (75%), FP8 close to 1.2 PFLOPs/s</span><span class="ko">H100에서 1.5–2.0배, FP16 최대 740 TFLOPs/s(75%), FP8 약 1.2 PFLOPs/s</span></td></tr>
+    </tbody>
+  </table>
+  <p class="figcap"><span class="en">Numbers are each paper's own abstract claims (arXiv 2205.14135, 2307.08691, 2407.08608).</span><span class="ko">숫자는 각 논문 초록의 주장이다 (arXiv 2205.14135, 2307.08691, 2407.08608).</span></p>
+
+  <h3><span class="en">3.1 FA-2: why non-matmul FLOPs matter</span><span class="ko">3.1 FA-2: 비행렬곱 FLOP이 왜 중요한가</span></h3>
+  <p class="en">Tensor Cores make matmul far faster than everything else. On A100, a softmax exponent or a rescale multiply costs as much time as 16 matmul FLOPs, so FA-2 trims them: it keeps Õ un-normalized until the very end (one division instead of one per block) and saves only the log-sum-exp L = m + log ℓ for the backward pass.</p>
+  <p class="ko">Tensor Core 덕분에 행렬곱은 다른 연산보다 훨씬 빠르다. A100에서 softmax의 지수 연산이나 재스케일 곱셈 하나는 행렬곱 FLOP 16개만큼 시간이 든다. 그래서 FA-2는 이것들을 줄인다. Õ를 끝까지 정규화하지 않고 두었다가 마지막에 한 번만 나누고, 역전파용으로는 log-sum-exp L = m + log ℓ 하나만 저장한다.</p>
+  <blockquote class="q">
+    <p>"the A100 GPU has a max theoretical throughput of 312 TFLOPs/s of FP16/BF16 matmul, but only 19.5 TFLOPs/s of non-matmul FP32. Another way to think about this is that each non-matmul FLOP is 16× more expensive than a matmul FLOP."</p>
+    <cite>— FlashAttention-2 §3.1 · <a href="https://arxiv.org/html/2307.08691#S3.SS1">원문 보기 (§3.1)</a></cite>
+  </blockquote>
+  <p class="en">Second, FA-1 launched one thread block per (batch, head). With long sequences and small batches that is too few blocks for 108 SMs, so FA-2 also splits along the query sequence. Third, inside a block FA-1 split K and V across warps ("split-K"), which forced warps to exchange partial results through shared memory. FA-2 splits Q instead, so each warp owns its slice of the output and no exchange is needed.</p>
+  <p class="ko">둘째, FA-1은 (batch, head)마다 thread block 하나를 띄웠다. 시퀀스가 길고 batch가 작으면 SM 108개를 채우기에 block 수가 모자라므로, FA-2는 query 시퀀스 방향으로도 나눈다. 셋째, FA-1은 block 안에서 K와 V를 warp들에 나눠("split-K") warp끼리 공유 메모리로 부분 결과를 주고받아야 했다. FA-2는 대신 Q를 나눠 각 warp가 출력 조각을 혼자 맡게 하고, 주고받기를 없앴다.</p>
+  <blockquote class="q">
+    <p>"In the case of long sequences (which usually means small batch sizes or small number of heads), to make better use of the multiprocessors on the GPU, we now additionally parallelize over the sequence length dimension."</p>
+    <cite>— FlashAttention-2 §3.2 · <a href="https://arxiv.org/html/2307.08691#S3.SS2">원문 보기 (§3.2)</a></cite>
+  </blockquote>
+
+  <h3><span class="en">3.2 FA-3: Hopper asynchrony</span><span class="ko">3.2 FA-3: Hopper의 비동기 실행</span></h3>
+  <p class="en">Hopper (H100) added two asynchronous units: <b>TMA</b> copies tiles between HBM and shared memory, and <b>WGMMA</b> runs warpgroup-wide Tensor Core matmuls straight from shared memory. FA-3 builds three things on them:</p>
+  <p class="ko">Hopper(H100)에는 비동기 장치 두 개가 생겼다. <b>TMA</b>는 HBM과 공유 메모리 사이에서 타일을 복사하고, <b>WGMMA</b>는 warpgroup 단위 Tensor Core 행렬곱을 공유 메모리에서 바로 실행한다. FA-3는 그 위에 세 가지를 쌓는다.</p>
+  <ul class="en">
+    <li><b>Warp specialization.</b> Producer warps only issue TMA loads into a circular buffer, consumer warps only compute. Loading the next K/V tile overlaps with math on the current one.</li>
+    <li><b>Ping-pong scheduling.</b> Two warpgroups take turns: one does its softmax while the other runs its GEMMs. Exponentials run on a separate, slow unit, so this hides them behind matmul.</li>
+    <li><b>FP8.</b> FP8 Tensor Cores double throughput. To limit error FA-3 uses one scale per block (block quantization) and multiplies Q and K by a random orthogonal (Hadamard-based) matrix to spread out outliers (incoherent processing).</li>
+  </ul>
+  <ul class="ko">
+    <li><b>Warp 특화.</b> producer warp는 원형 버퍼로 TMA 로드만 내리고, consumer warp는 계산만 한다. 다음 K/V 타일 로드가 현재 타일 계산과 겹친다.</li>
+    <li><b>Ping-pong 스케줄링.</b> warpgroup 두 개가 번갈아 가며 한쪽이 softmax를 할 때 다른 쪽이 GEMM을 돌린다. 지수 연산은 별도의 느린 장치에서 돌기 때문에 이렇게 하면 행렬곱 뒤에 숨길 수 있다.</li>
+    <li><b>FP8.</b> FP8 Tensor Core는 처리량이 두 배다. 오차를 줄이려고 FA-3는 block마다 스케일을 하나씩 두고(block 양자화), Q와 K에 무작위 직교 행렬(Hadamard 기반)을 곱해 이상치를 고르게 퍼뜨린다(incoherent processing).</li>
+  </ul>
+  <blockquote class="q">
+    <p>"the H100 SXM5 GPU has 989 TFLOPS of FP16 matmul but only 3.9 TFLOPS of special functions such as exponential (necessary for softmax). For the attention forward pass in FP16 with head dimension 128, there are 512x more matmul FLOPS compared to exponential operations, but the exponential has 256x lower throughput, so exponential can take 50% of the cycle compared to matmul."</p>
+    <cite>— FlashAttention-3 §3.1 · <a href="https://arxiv.org/html/2407.08608#S3.SS1">원문 보기 (§3.1)</a></cite>
+  </blockquote>
+
+<svg class="fig" viewBox="0 0 760 150" role="img" aria-label="Ping-pong scheduling: warpgroup 1 runs GEMMs while warpgroup 2 runs softmax, then they swap">
+  <style>.t{font:600 12px -apple-system,sans-serif;fill:var(--ink)}.k{font:10.5px -apple-system,sans-serif;fill:var(--muted)}.kb{font:600 10.5px -apple-system,sans-serif;fill:var(--ink)}</style>
+  <text x="20" y="18" class="t">Ping-pong: the Tensor Cores always have a GEMM to run</text>
+  <text x="20" y="56" class="kb">warpgroup 1</text><text x="20" y="96" class="kb">warpgroup 2</text>
+  <g>
+    <rect x="110" y="40" width="140" height="24" rx="4" fill="var(--blue-bg)" stroke="var(--blue-bd)"/><text x="180" y="56" class="k" text-anchor="middle">GEMM (QKᵀ, PV)</text>
+    <rect x="250" y="40" width="140" height="24" rx="4" fill="var(--amber-bg)" stroke="var(--amber-bd)"/><text x="320" y="56" class="k" text-anchor="middle">softmax (exp)</text>
+    <rect x="390" y="40" width="140" height="24" rx="4" fill="var(--blue-bg)" stroke="var(--blue-bd)"/><text x="460" y="56" class="k" text-anchor="middle">GEMM</text>
+    <rect x="530" y="40" width="140" height="24" rx="4" fill="var(--amber-bg)" stroke="var(--amber-bd)"/><text x="600" y="56" class="k" text-anchor="middle">softmax</text>
+    <rect x="110" y="80" width="140" height="24" rx="4" fill="var(--amber-bg)" stroke="var(--amber-bd)"/><text x="180" y="96" class="k" text-anchor="middle">softmax (exp)</text>
+    <rect x="250" y="80" width="140" height="24" rx="4" fill="var(--blue-bg)" stroke="var(--blue-bd)"/><text x="320" y="96" class="k" text-anchor="middle">GEMM (QKᵀ, PV)</text>
+    <rect x="390" y="80" width="140" height="24" rx="4" fill="var(--amber-bg)" stroke="var(--amber-bd)"/><text x="460" y="96" class="k" text-anchor="middle">softmax</text>
+    <rect x="530" y="80" width="140" height="24" rx="4" fill="var(--blue-bg)" stroke="var(--blue-bd)"/><text x="600" y="96" class="k" text-anchor="middle">GEMM</text>
+  </g>
+  <path d="M110 120 L680 120" stroke="var(--gray-bd)" stroke-width="1"/><text x="690" y="124" class="k">time →</text>
+  <text x="110" y="140" class="k">Blue = Tensor Cores (WGMMA), amber = multi-function unit (exp). Barriers force the alternation.</text>
+</svg>
+  <p class="figcap"><span class="en">Fig. 3. Idealized ping-pong schedule. Redrawn after FlashAttention-3 Fig. 1 (§3.1).</span><span class="ko">그림 3. 이상화한 ping-pong 스케줄. FlashAttention-3 Fig. 1(§3.1)을 다시 그렸다.</span></p>
+  <p class="en">The paper notes the real schedule is less clean than the figure, but reports ping-pong lifting FP16 forward (head dim 128, seq 8192) from 570 to 620–640 TFLOPS.</p>
+  <p class="ko">논문은 실제 스케줄이 그림처럼 깔끔하지는 않다고 밝히면서도, ping-pong으로 FP16 forward(head 차원 128, 시퀀스 8192)가 570에서 620–640 TFLOPS로 올랐다고 보고한다.</p>
+  <p class="en"><span class="muted">FlashAttention-4 also exists: the official repo describes it as written in CuTeDSL and optimized for Hopper and Blackwell. It has no paper in this note's source list, so it is only mentioned here.</span></p>
+  <p class="ko"><span class="muted">FlashAttention-4도 있다. 공식 저장소는 CuTeDSL로 작성됐고 Hopper와 Blackwell에 최적화됐다고 설명한다. 이 글이 확인한 논문 출처는 없으므로 이름만 언급한다.</span></p>
+</section>
+
+<!-- ============ 4 ============ -->
+<section id="s4">
+  <h2><span class="num">4</span>
+    <span class="en">Inference: prefill, decode, split-KV and paged KV</span>
+    <span class="ko">추론에서는: prefill, decode, split-KV, paged KV</span>
+  </h2>
+
+  <h3><span class="en">4.1 Prefill and decode are different workloads</span><span class="ko">4.1 prefill과 decode는 다른 작업이다</span></h3>
+  <p class="en">Prefill processes the whole prompt at once, so Q has many rows and attention looks like the training forward pass: compute-bound once FlashAttention removes the N×N traffic. Decode generates one token per sequence per step, so Q has one row per query head. Attention becomes a <b>matrix-vector product</b> over the cached K and V.</p>
+  <p class="ko">prefill은 프롬프트 전체를 한 번에 처리하므로 Q의 행이 많고, 어텐션은 학습 때의 forward와 비슷하다. FlashAttention이 N×N 이동을 없애면 연산 바운드가 된다. decode는 스텝마다 시퀀스당 토큰 하나를 만들므로 Q는 query head당 한 행뿐이다. 어텐션은 캐시된 K, V 위의 <b>행렬-벡터 곱</b>이 된다.</p>
+  <p class="en">Count it for one KV head with context length L, head dim d, FP16, and g query heads sharing that KV head (the GQA group). FLOPs ≈ 4·g·L·d (QKᵀ plus PV). Bytes read ≈ 2·L·d·2 (K and V). The ratio is about <b>g FLOPs per byte</b>.</p>
+  <p class="ko">KV head 하나, 컨텍스트 길이 L, head 차원 d, FP16, 그 KV head를 공유하는 query head g개(GQA 그룹)로 세어 보자. FLOP ≈ 4·g·L·d(QKᵀ와 PV), 읽는 바이트 ≈ 2·L·d·2(K와 V)다. 비율은 대략 <b>바이트당 g FLOP</b>이다.</p>
+  <table>
+    <thead><tr><th></th><th><span class="en">Q rows per KV head</span><span class="ko">KV head당 Q 행 수</span></th><th class="num"><span class="en">FLOPs / byte</span><span class="ko">바이트당 FLOP</span></th><th><span class="en">bound by</span><span class="ko">병목</span></th></tr></thead>
+    <tbody>
+      <tr><td><span class="en">prefill, 4096-token chunk, g = 4</span><span class="ko">prefill, 4096토큰 청크, g = 4</span></td><td>4096 × 4</td><td class="num"><span class="en">thousands</span><span class="ko">수천</span></td><td><span class="en">compute (with FlashAttention)</span><span class="ko">연산 (FlashAttention 사용 시)</span></td></tr>
+      <tr class="hl"><td><span class="en">decode, g = 4 (Llama 3 8B: 32 Q / 8 KV heads)</span><span class="ko">decode, g = 4 (Llama 3 8B: Q 32 / KV 8 head)</span></td><td>1 × 4</td><td class="num">≈ 4</td><td><span class="en">HBM bandwidth (ridge ≈ 295 on H100)</span><span class="ko">HBM 대역폭 (H100 기준선 ≈ 295)</span></td></tr>
+    </tbody>
+  </table>
+  <p class="en">So decode attention is roughly 70× below the point where H100 compute would matter. Its time is simply <b>KV bytes ÷ HBM bandwidth</b>. Every lever below either reads fewer KV bytes or reads them with more of the GPU at once.</p>
+  <p class="ko">decode 어텐션은 H100의 연산 능력이 의미를 갖는 지점보다 약 70배 아래에 있다. 시간은 그냥 <b>KV 바이트 ÷ HBM 대역폭</b>이다. 아래의 수단은 모두 KV 바이트를 덜 읽거나, GPU를 더 많이 동원해 한꺼번에 읽는 방법이다.</p>
+
+  <h3><span class="en">4.2 Split-KV (Flash-Decoding): parallelize over the context</span><span class="ko">4.2 Split-KV (Flash-Decoding): 컨텍스트 방향으로 병렬화</span></h3>
+  <p class="en">FA-2 parallelizes over batch, heads and <i>query</i> length. In decode the query length is 1, so with a small batch there may be fewer thread blocks than SMs. Example: batch 1, 8 KV heads gives 8 blocks on a 132-SM H100. Split-KV cuts each sequence's KV into chunks, has a separate block attend to each chunk, and then a small reduction merges the partial outputs with the §2.1 rule, using each chunk's log-sum-exp.</p>
+  <p class="ko">FA-2는 batch, head, <i>query</i> 길이 방향으로 병렬화한다. decode에서는 query 길이가 1이라 batch가 작으면 thread block 수가 SM 수보다 적을 수 있다. 예를 들어 batch 1에 KV head 8개면 SM이 132개인 H100에 block 8개만 뜬다. Split-KV는 시퀀스마다 KV를 조각내 조각별로 block을 따로 붙이고, 작은 reduction 단계에서 각 조각의 log-sum-exp로 부분 출력을 §2.1의 규칙대로 합친다.</p>
+
+<svg class="fig" viewBox="0 0 760 210" role="img" aria-label="Split-KV decoding: KV of one sequence split into chunks processed by different thread blocks, then merged with log-sum-exp">
+  <style>.t{font:600 12px -apple-system,sans-serif;fill:var(--ink)}.k{font:10.5px -apple-system,sans-serif;fill:var(--muted)}.kb{font:600 10.5px -apple-system,sans-serif;fill:var(--ink)}</style>
+  <text x="20" y="18" class="t">Split-KV: one query row, KV of length L cut into 4 chunks</text>
+  <rect x="20" y="40" width="60" height="26" rx="4" fill="var(--blue-bg)" stroke="var(--blue-bd)"/><text x="50" y="57" class="kb" text-anchor="middle">q (1×d)</text>
+  <g fill="var(--amber-bg)" stroke="var(--amber-bd)">
+    <rect x="120" y="40" width="140" height="26" rx="3"/><rect x="270" y="40" width="140" height="26" rx="3"/><rect x="420" y="40" width="140" height="26" rx="3"/><rect x="570" y="40" width="140" height="26" rx="3"/>
+  </g>
+  <text x="190" y="57" class="k" text-anchor="middle">KV chunk 1 (L/4)</text><text x="340" y="57" class="k" text-anchor="middle">KV chunk 2</text><text x="490" y="57" class="k" text-anchor="middle">KV chunk 3</text><text x="640" y="57" class="k" text-anchor="middle">KV chunk 4</text>
+  <g fill="var(--green-bg)" stroke="var(--green-bd)">
+    <rect x="120" y="96" width="140" height="34" rx="4"/><rect x="270" y="96" width="140" height="34" rx="4"/><rect x="420" y="96" width="140" height="34" rx="4"/><rect x="570" y="96" width="140" height="34" rx="4"/>
+  </g>
+  <text x="190" y="110" class="kb" text-anchor="middle">thread block 1</text><text x="190" y="124" class="k" text-anchor="middle">→ (o₁, lse₁)</text>
+  <text x="340" y="110" class="kb" text-anchor="middle">thread block 2</text><text x="340" y="124" class="k" text-anchor="middle">→ (o₂, lse₂)</text>
+  <text x="490" y="110" class="kb" text-anchor="middle">thread block 3</text><text x="490" y="124" class="k" text-anchor="middle">→ (o₃, lse₃)</text>
+  <text x="640" y="110" class="kb" text-anchor="middle">thread block 4</text><text x="640" y="124" class="k" text-anchor="middle">→ (o₄, lse₄)</text>
+  <g stroke="var(--blue-ink)" stroke-width="1.3" fill="none">
+    <path d="M190 66 L190 96"/><path d="M340 66 L340 96"/><path d="M490 66 L490 96"/><path d="M640 66 L640 96"/>
+    <path d="M190 130 L400 160"/><path d="M340 130 L410 160"/><path d="M490 130 L420 160"/><path d="M640 130 L430 160"/>
+  </g>
+  <rect x="300" y="160" width="230" height="28" rx="4" fill="var(--purple-bg)" stroke="var(--purple-bd)"/><text x="415" y="178" class="kb" text-anchor="middle">combine kernel: weights e^(lseᵢ − lse)</text>
+  <text x="20" y="204" class="k">Same merge as the online softmax in §2.1, only across thread blocks instead of loop iterations.</text>
+</svg>
+  <p class="figcap"><span class="en">Fig. 4. Split-KV decode. Based on the flash-attention README (v2.2 notes) and the <code>num_splits</code> argument of <code>flash_attn_with_kvcache</code>.</span><span class="ko">그림 4. Split-KV decode. flash-attention README(v2.2 항목)와 <code>flash_attn_with_kvcache</code>의 <code>num_splits</code> 인자를 바탕으로 그렸다.</span></p>
+  <blockquote class="q">
+    <p>"Optimize for inference (iterative decoding) when query has very small sequence length (e.g., query sequence length = 1). The bottleneck here is to load KV cache as fast as possible, and we split the loading across different thread blocks, with a separate kernel to combine results."</p>
+    <cite>— flash-attention README, "2.2: Optimize for inference" · <a href="https://github.com/Dao-AILab/flash-attention/blob/928cdea0aaa96ea99a366109cc64d4207a69b84d/README.md#22-optimize-for-inference">GitHub @ 928cdea</a></cite>
+  </blockquote>
+  <p class="en">In the library this is the <code class="inl">num_splits</code> argument: "If num_splits == 0, we use a heuristic to automatically determine the number of splits" (<a class="src" href="https://github.com/Dao-AILab/flash-attention/blob/928cdea0aaa96ea99a366109cc64d4207a69b84d/flash_attn/flash_attn_interface.py#L1583-L1586">flash_attn_interface.py</a>).</p>
+  <p class="ko">라이브러리에서는 <code class="inl">num_splits</code> 인자가 이 역할을 한다. 0이면 휴리스틱으로 분할 수를 자동으로 정한다(<a class="src" href="https://github.com/Dao-AILab/flash-attention/blob/928cdea0aaa96ea99a366109cc64d4207a69b84d/flash_attn/flash_attn_interface.py#L1583-L1586">flash_attn_interface.py</a>).</p>
+
+  <h3><span class="en">4.3 Paged KV: the kernel follows a block table</span><span class="ko">4.3 Paged KV: 커널은 block table을 따라 읽는다</span></h3>
+  <p class="en">Serving engines do not store a sequence's KV contiguously. PagedAttention splits it into fixed-size <b>blocks</b> (pages) scattered in a pool, and each request has a <b>block table</b> mapping logical block i to a physical block id. The attention kernel takes the table as an input and fetches each block by indirection.</p>
+  <p class="ko">서빙 엔진은 시퀀스의 KV를 연속으로 저장하지 않는다. PagedAttention은 KV를 고정 크기 <b>block</b>(페이지)으로 잘라 풀 안에 흩어 두고, 요청마다 논리 block i를 물리 block 번호로 바꾸는 <b>block table</b>을 둔다. 어텐션 커널은 이 표를 입력으로 받아 간접 참조로 block을 하나씩 가져온다.</p>
+
+<svg class="fig" viewBox="0 0 760 200" role="img" aria-label="Paged KV cache: a per-request block table maps logical blocks to scattered physical blocks in the KV pool">
+  <style>.t{font:600 12px -apple-system,sans-serif;fill:var(--ink)}.k{font:10.5px -apple-system,sans-serif;fill:var(--muted)}.kb{font:600 10.5px -apple-system,sans-serif;fill:var(--ink)}</style>
+  <text x="20" y="18" class="t">Request A's block table → physical KV blocks (block size 16 tokens)</text>
+  <text x="20" y="48" class="kb">logical</text>
+  <g fill="var(--blue-bg)" stroke="var(--blue-bd)"><rect x="80" y="34" width="70" height="24" rx="3"/><rect x="155" y="34" width="70" height="24" rx="3"/><rect x="230" y="34" width="70" height="24" rx="3"/></g>
+  <text x="115" y="50" class="k" text-anchor="middle">blk 0</text><text x="190" y="50" class="k" text-anchor="middle">blk 1</text><text x="265" y="50" class="k" text-anchor="middle">blk 2 (partial)</text>
+  <text x="20" y="92" class="kb">table</text>
+  <g fill="var(--card)" stroke="var(--gray-bd)"><rect x="80" y="78" width="70" height="24" rx="3"/><rect x="155" y="78" width="70" height="24" rx="3"/><rect x="230" y="78" width="70" height="24" rx="3"/></g>
+  <text x="115" y="94" class="kb" text-anchor="middle">7</text><text x="190" y="94" class="kb" text-anchor="middle">1</text><text x="265" y="94" class="kb" text-anchor="middle">4</text>
+  <text x="20" y="150" class="kb">KV pool</text>
+  <g fill="var(--gray-bg)" stroke="var(--gray-bd)">
+    <rect x="80" y="136" width="70" height="24" rx="3"/><rect x="155" y="136" width="70" height="24" rx="3"/><rect x="230" y="136" width="70" height="24" rx="3"/><rect x="305" y="136" width="70" height="24" rx="3"/><rect x="380" y="136" width="70" height="24" rx="3"/><rect x="455" y="136" width="70" height="24" rx="3"/><rect x="530" y="136" width="70" height="24" rx="3"/><rect x="605" y="136" width="70" height="24" rx="3"/>
+  </g>
+  <g fill="var(--amber-bg)" stroke="var(--amber-bd)"><rect x="155" y="136" width="70" height="24" rx="3"/><rect x="380" y="136" width="70" height="24" rx="3"/><rect x="605" y="136" width="70" height="24" rx="3"/></g>
+  <text x="115" y="152" class="k" text-anchor="middle">#0</text><text x="190" y="152" class="kb" text-anchor="middle">#1</text><text x="265" y="152" class="k" text-anchor="middle">#2</text><text x="340" y="152" class="k" text-anchor="middle">#3</text><text x="415" y="152" class="kb" text-anchor="middle">#4</text><text x="490" y="152" class="k" text-anchor="middle">#5</text><text x="565" y="152" class="k" text-anchor="middle">#6</text><text x="640" y="152" class="kb" text-anchor="middle">#7</text>
+  <g stroke="var(--blue-ink)" stroke-width="1.3" fill="none"><path d="M115 102 L640 136"/><path d="M190 102 L190 136"/><path d="M265 102 L415 136"/></g>
+  <text x="20" y="188" class="k">Kernel loop: for each logical block i → phys = table[i] → load K, V of block phys → online-softmax update.</text>
+</svg>
+  <p class="figcap"><span class="en">Fig. 5. Block-table indirection. After PagedAttention Fig. 5–6 (§4.1, §4.2).</span><span class="ko">그림 5. block table 간접 참조. PagedAttention Fig. 5–6(§4.1, §4.2) 기반.</span></p>
+  <blockquote class="q">
+    <p>"We adapt the attention kernel in FasterTransformer to read KV cache according to the block table and perform attention operations on the fly. To ensure coalesced memory access, we assign a GPU warp to read each block."</p>
+    <cite>— PagedAttention §5.1 · <a href="https://arxiv.org/html/2309.06180#S5.SS1">원문 보기 (§5.1)</a></cite>
+  </blockquote>
+  <p class="en">The indirection is not free. The paper measures 20–26% higher attention-kernel latency than FasterTransformer, and argues it pays off end to end because paging lets far more requests fit in memory (§7.1). Block size is a trade-off: too small underuses the GPU when reading KV, too large wastes memory inside the last block; vLLM chose 16 (§7.2). The flash-attention library takes the same idea as a <code class="inl">block_table</code> tensor of shape (batch, max_blocks_per_seq), int32.</p>
+  <p class="ko">간접 참조에는 비용이 있다. 논문은 FasterTransformer보다 어텐션 커널 지연이 20–26% 늘었다고 측정했고, 페이징 덕분에 훨씬 많은 요청이 메모리에 들어가므로 전체로는 이득이라고 주장한다(§7.1). block 크기는 절충이다. 너무 작으면 KV를 읽을 때 GPU를 덜 쓰고, 너무 크면 마지막 block 안에서 메모리가 낭비된다. vLLM은 16을 골랐다(§7.2). flash-attention 라이브러리도 같은 개념을 (batch, max_blocks_per_seq) 모양의 int32 <code class="inl">block_table</code> 텐서로 받는다.</p>
+  <blockquote class="q">
+    <p>"In practice, we find that the block size 16 is large enough to efficiently utilize the GPU and small enough to avoid significant internal fragmentation in most workloads."</p>
+    <cite>— PagedAttention §7.2 · <a href="https://arxiv.org/html/2309.06180#S7.SS2">원문 보기 (§7.2)</a></cite>
+  </blockquote>
+
+  <h3><span class="en">4.4 GQA, MQA and MLA: fewer KV bytes per token</span><span class="ko">4.4 GQA, MQA, MLA: 토큰당 KV 바이트 줄이기</span></h3>
+  <p class="en">Since decode cost tracks KV bytes, the model architecture matters as much as the kernel. KV bytes per token = 2 (K and V) × layers × KV heads × head dim × bytes per element. With Llama 3 8B's shape (32 layers, head dim 128, BF16):</p>
+  <p class="ko">decode 비용이 KV 바이트를 따라가므로 커널만큼 모델 구조가 중요하다. 토큰당 KV 바이트 = 2(K와 V) × 레이어 수 × KV head 수 × head 차원 × 원소당 바이트다. Llama 3 8B의 모양(레이어 32, head 차원 128, BF16)에 넣으면 다음과 같다.</p>
+  <table>
+    <thead><tr><th><span class="en">variant</span><span class="ko">방식</span></th><th class="num"><span class="en">KV heads</span><span class="ko">KV head</span></th><th class="num"><span class="en">KV bytes / token</span><span class="ko">토큰당 KV 바이트</span></th><th><span class="en">note</span><span class="ko">비고</span></th></tr></thead>
+    <tbody>
+      <tr><td>MHA</td><td class="num">32</td><td class="num">512 KiB</td><td><span class="en">hypothetical: one KV head per Q head</span><span class="ko">가정: Q head마다 KV head 하나</span></td></tr>
+      <tr class="hl"><td>GQA</td><td class="num">8</td><td class="num">128 KiB</td><td><span class="en">Llama 3 8B's actual setting (4 Q heads share one KV head)</span><span class="ko">Llama 3 8B의 실제 설정 (Q head 4개가 KV head 하나를 공유)</span></td></tr>
+      <tr><td>MQA</td><td class="num">1</td><td class="num">16 KiB</td><td><span class="en">hypothetical: all Q heads share one KV head</span><span class="ko">가정: 모든 Q head가 KV head 하나를 공유</span></td></tr>
+      <tr><td><span class="en">GQA + FP8 KV</span><span class="ko">GQA + FP8 KV</span></td><td class="num">8</td><td class="num">64 KiB</td><td><span class="en">1 byte per element instead of 2</span><span class="ko">원소당 2바이트 대신 1바이트</span></td></tr>
+    </tbody>
+  </table>
+  <p class="en">Kernels support GQA/MQA without copying K and V per query head: the flash-attention docstring says Q heads 0–2 attend to KV head 0 and Q heads 3–5 to KV head 1 when Q has 6 heads and KV has 2. This also raises decode arithmetic intensity to about g, as computed in §4.1.</p>
+  <p class="ko">커널은 query head마다 K, V를 복사하지 않고 GQA/MQA를 지원한다. flash-attention docstring은 Q head가 6개이고 KV head가 2개일 때 Q head 0–2가 KV head 0을, 3–5가 KV head 1을 본다고 설명한다. §4.1에서 계산했듯 decode의 연산 강도도 약 g로 올라간다.</p>
+  <p class="en"><b>MLA</b> (Multi-head Latent Attention, DeepSeek-V2) goes further: it caches a compressed latent vector per token instead of per-head K and V. DeepSeek-V2 reports a 93.3% smaller KV cache than DeepSeek 67B. Because the cache layout differs, MLA needs its own kernels (FlashMLA and the MLA backends in §5).</p>
+  <p class="ko"><b>MLA</b>(Multi-head Latent Attention, DeepSeek-V2)는 한 걸음 더 간다. head별 K, V 대신 토큰마다 압축된 latent 벡터 하나를 캐시한다. DeepSeek-V2는 DeepSeek 67B보다 KV 캐시가 93.3% 작다고 보고한다. 캐시 레이아웃이 다르므로 MLA에는 전용 커널이 필요하다(FlashMLA와 §5의 MLA 백엔드).</p>
+  <blockquote class="q">
+    <p>"MLA guarantees efficient inference through significantly compressing the Key-Value (KV) cache into a latent vector"</p>
+    <cite>— DeepSeek-V2, Abstract · <a href="https://arxiv.org/abs/2405.04434">arXiv:2405.04434</a></cite>
+  </blockquote>
+
+  <h3><span class="en">4.5 FP8 KV cache</span><span class="ko">4.5 FP8 KV 캐시</span></h3>
+  <p class="en">Storing K and V in FP8 halves the bytes decode must read and doubles how many tokens fit in the pool. vLLM lists supported KV dtypes per backend (<code class="inl">auto</code>, <code class="inl">fp8</code>, <code class="inl">fp8_e4m3</code>, …) and SGLang's backend matrix has an "FP8 KV Cache" column. Support differs per backend, so check the table for your backend before turning it on. Accuracy is a separate question from speed; FA-3's block quantization and incoherent processing (§3.2) show the kind of care FP8 attention needs.</p>
+  <p class="ko">K와 V를 FP8로 저장하면 decode가 읽을 바이트가 절반이 되고 풀에 들어가는 토큰 수는 두 배가 된다. vLLM은 백엔드별로 지원하는 KV dtype(<code class="inl">auto</code>, <code class="inl">fp8</code>, <code class="inl">fp8_e4m3</code> 등)을 표로 제공하고, SGLang의 백엔드 표에도 "FP8 KV Cache" 열이 있다. 지원 여부가 백엔드마다 다르므로 켜기 전에 해당 백엔드의 표를 확인한다. 정확도는 속도와 별개의 문제다. FA-3의 block 양자화와 incoherent processing(§3.2)은 FP8 어텐션에 어느 정도의 주의가 필요한지 보여 준다.</p>
+</section>
+
+<!-- ============ 5 ============ -->
+<section id="s5">
+  <h2><span class="num">5</span>
+    <span class="en">What vLLM and SGLang actually run</span>
+    <span class="ko">vLLM과 SGLang은 실제로 무엇을 돌리나</span>
+  </h2>
+  <p class="en">Neither engine has one attention kernel. Each has a pluggable <b>attention backend</b> chosen per GPU generation and model type, and you can override it with <code class="inl">--attention-backend</code>. The facts below come from each project's docs and code at a pinned commit (vLLM <code class="inl">7a3b1e3</code>, SGLang <code class="inl">d102711</code>). Defaults change often, so re-check them against your version.</p>
+  <p class="ko">두 엔진 모두 어텐션 커널이 하나가 아니다. GPU 세대와 모델 종류에 따라 고르는 <b>어텐션 백엔드</b>가 있고 <code class="inl">--attention-backend</code>로 바꿀 수 있다. 아래 내용은 커밋을 고정한 각 프로젝트의 문서와 코드에서 가져왔다(vLLM <code class="inl">7a3b1e3</code>, SGLang <code class="inl">d102711</code>). 기본값은 자주 바뀌므로 쓰는 버전에서 다시 확인한다.</p>
+
+  <h3><span class="en">5.1 Backend families</span><span class="ko">5.1 백엔드 계열</span></h3>
+  <table>
+    <thead><tr><th><span class="en">kernel family</span><span class="ko">커널 계열</span></th><th><span class="en">what it is</span><span class="ko">정체</span></th><th><span class="en">where it shows up</span><span class="ko">쓰이는 곳</span></th></tr></thead>
+    <tbody>
+      <tr><td>FlashAttention (FA2/FA3/FA4)</td><td><span class="en">Dao-AILab kernels from §2–§3, with paged KV and split-KV for inference</span><span class="ko">§2–§3의 Dao-AILab 커널. 추론용 paged KV와 split-KV 포함</span></td><td><span class="en">vLLM <code class="inl">FLASH_ATTN</code>, SGLang <code class="inl">fa3</code> / <code class="inl">fa4</code></span><span class="ko">vLLM <code class="inl">FLASH_ATTN</code>, SGLang <code class="inl">fa3</code> / <code class="inl">fa4</code></span></td></tr>
+      <tr><td>FlashInfer</td><td><span class="en">a separate kernel library for serving; also exposes TRT-LLM decode kernels</span><span class="ko">서빙용 별도 커널 라이브러리. TRT-LLM decode 커널도 노출한다</span></td><td><span class="en">vLLM <code class="inl">FLASHINFER</code>, SGLang <code class="inl">flashinfer</code></span><span class="ko">vLLM <code class="inl">FLASHINFER</code>, SGLang <code class="inl">flashinfer</code></span></td></tr>
+      <tr><td><span class="en">TRT-LLM kernels</span><span class="ko">TRT-LLM 커널</span></td><td><span class="en">NVIDIA's attention kernels (XQA on SM90, trtllm-gen on SM100)</span><span class="ko">NVIDIA의 어텐션 커널 (SM90은 XQA, SM100은 trtllm-gen)</span></td><td><span class="en">vLLM via FlashInfer, SGLang <code class="inl">trtllm_mha</code> / <code class="inl">trtllm_mla</code></span><span class="ko">vLLM은 FlashInfer 경유, SGLang <code class="inl">trtllm_mha</code> / <code class="inl">trtllm_mla</code></span></td></tr>
+      <tr><td>FlashMLA</td><td><span class="en">DeepSeek's attention kernels for its MLA models</span><span class="ko">DeepSeek가 자사 MLA 모델용으로 만든 어텐션 커널</span></td><td><span class="en">vLLM <code class="inl">FLASHMLA</code>, SGLang <code class="inl">flashmla</code></span><span class="ko">vLLM <code class="inl">FLASHMLA</code>, SGLang <code class="inl">flashmla</code></span></td></tr>
+      <tr><td>Triton / FlexAttention</td><td><span class="en">portable fallbacks written in Triton or PyTorch</span><span class="ko">Triton이나 PyTorch로 쓴 이식성 높은 대안</span></td><td><span class="en">both engines, lower in the priority list</span><span class="ko">두 엔진 모두, 우선순위 아래쪽</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="en">5.2 Default choices on NVIDIA GPUs</span><span class="ko">5.2 NVIDIA GPU에서의 기본 선택</span></h3>
+  <table>
+    <thead><tr><th></th><th><span class="en">Hopper (SM90)</span><span class="ko">Hopper (SM90)</span></th><th><span class="en">Blackwell (SM100)</span><span class="ko">Blackwell (SM100)</span></th><th><span class="en">older (Ampere, Ada)</span><span class="ko">이전 세대 (Ampere, Ada)</span></th></tr></thead>
+    <tbody>
+      <tr><td><b>vLLM</b>, <span class="en">standard attention</span><span class="ko">일반 어텐션</span></td><td><span class="en">FLASH_ATTN first (FA3), then FLASHINFER, TRITON_ATTN</span><span class="ko">FLASH_ATTN(FA3) 우선, 다음 FLASHINFER, TRITON_ATTN</span></td><td><span class="en">FLASHINFER first, then FLASH_ATTN (FA4)</span><span class="ko">FLASHINFER 우선, 다음 FLASH_ATTN(FA4)</span></td><td><span class="en">FLASH_ATTN (FA2) first</span><span class="ko">FLASH_ATTN(FA2) 우선</span></td></tr>
+      <tr><td><b>vLLM</b>, MLA</td><td><span class="en">FLASH_ATTN_MLA, FLASHMLA, FLASHINFER_MLA, TRITON_MLA</span><span class="ko">FLASH_ATTN_MLA, FLASHMLA, FLASHINFER_MLA, TRITON_MLA 순</span></td><td><span class="en">FLASHINFER_MLA first, then TOKENSPEED_MLA, CUTLASS_MLA, FLASH_ATTN_MLA, FLASHMLA …</span><span class="ko">FLASHINFER_MLA 우선, 다음 TOKENSPEED_MLA, CUTLASS_MLA, FLASH_ATTN_MLA, FLASHMLA 등</span></td><td>—</td></tr>
+      <tr><td><b>SGLang</b>, MHA</td><td><span class="en"><code class="inl">fa3</code> (CUDA 12.3+)</span><span class="ko"><code class="inl">fa3</code> (CUDA 12.3 이상)</span></td><td><span class="en"><code class="inl">trtllm_mha</code> (falls back to <code class="inl">fa4</code> / <code class="inl">triton</code> for unsupported head dims)</span><span class="ko"><code class="inl">trtllm_mha</code> (지원하지 않는 head 차원이면 <code class="inl">fa4</code> / <code class="inl">triton</code>)</span></td><td><code class="inl">flashinfer</code></td></tr>
+      <tr><td><b>SGLang</b>, MLA</td><td><code class="inl">fa3</code></td><td><span class="en"><code class="inl">flashinfer</code>; <code class="inl">trtllm_mla</code> for DeepSeek V3</span><span class="ko"><code class="inl">flashinfer</code>, DeepSeek V3는 <code class="inl">trtllm_mla</code></span></td><td><code class="inl">triton</code></td></tr>
+    </tbody>
+  </table>
+  <p class="figcap"><span class="en">vLLM: <code>_get_backend_priorities</code> in platforms/cuda.py and docs/design/attention_backends.md. SGLang: "Automatic Selection Logic" in attention_backend.mdx. Simplified (multimodal, sparse and non-causal special cases omitted).</span><span class="ko">vLLM: platforms/cuda.py의 <code>_get_backend_priorities</code>와 docs/design/attention_backends.md. SGLang: attention_backend.mdx의 "Automatic Selection Logic". 멀티모달, sparse, non-causal 특수 경우는 생략하고 단순화했다.</span></p>
+  <blockquote class="q">
+    <p>"Specify the FlashAttention version via <code>--attention-config.flash_attn_version=2</code>, <code>3</code>, or <code>4</code>. Default is FA4 on SM100+ (Blackwell), FA3 on SM90 (Hopper), FA2 otherwise."</p>
+    <cite>— vLLM docs/design/attention_backends.md · <a href="https://github.com/vllm-project/vllm/blob/7a3b1e3bcacfafc7167a6320e49773f79ba59180/docs/design/attention_backends.md?plain=1#L178">GitHub @ 7a3b1e3, L178</a></cite>
+  </blockquote>
+  <blockquote class="q">
+    <p>"FlashInfer Native is the regular FlashInfer path. XQA is the SM90 decode path exposed through FlashInfer's TRTLLM decode API. trtllm-gen is used on SM100 and supports sinks."</p>
+    <cite>— vLLM docs/design/attention_backends.md · <a href="https://github.com/vllm-project/vllm/blob/7a3b1e3bcacfafc7167a6320e49773f79ba59180/docs/design/attention_backends.md?plain=1#L176">GitHub @ 7a3b1e3, L176</a></cite>
+  </blockquote>
+  <blockquote class="q">
+    <p>"Hopper (e.g., H100, H200): Defaults to <code>fa3</code> if using CUDA 12.3+ and the model configuration is supported."</p>
+    <cite>— SGLang attention_backend.mdx · <a href="https://github.com/sgl-project/sglang/blob/d10271148bde617b9a9d863ce60238702c07ff6b/docs/docs/advanced_features/attention_backend.mdx?plain=1#L546-L556">GitHub @ d102711, L546–556</a></cite>
+  </blockquote>
+
+  <h3><span class="en">5.3 Details that bite in practice</span><span class="ko">5.3 실무에서 걸리는 세부 사항</span></h3>
+  <ul class="en">
+    <li><b>Page size is a kernel constraint.</b> SGLang's docs list fixed native page sizes for some backends: TRTLLM MHA (16/32/64/128), TRTLLM MLA (32/64), FlashMLA (64). Others emulate larger pages by expanding page tables to per-token indices.</li>
+    <li><b>Prefill and decode can use different backends.</b> SGLang has <code class="inl">--prefill-attention-backend</code> and <code class="inl">--decode-attention-backend</code>, which matches §4.1: the two phases are different workloads.</li>
+    <li><b>FlashMLA moves fast.</b> Its README (at <code class="inl">98cea92</code>) announces a breaking release that dropped Hopper support and earlier DeepSeek models and changed the FP8/FP4 KV format, pointing users of those to an older commit. Pin the version your engine was tested with.</li>
+  </ul>
+  <ul class="ko">
+    <li><b>페이지 크기는 커널의 제약이다.</b> SGLang 문서는 일부 백엔드의 고정 페이지 크기를 적어 둔다. TRTLLM MHA(16/32/64/128), TRTLLM MLA(32/64), FlashMLA(64)다. 나머지는 페이지 테이블을 토큰 단위 인덱스로 펼쳐 큰 페이지를 흉내 낸다.</li>
+    <li><b>prefill과 decode에 다른 백엔드를 쓸 수 있다.</b> SGLang에는 <code class="inl">--prefill-attention-backend</code>와 <code class="inl">--decode-attention-backend</code>가 있다. 두 단계가 서로 다른 작업이라는 §4.1과 맞아떨어진다.</li>
+    <li><b>FlashMLA는 빠르게 바뀐다.</b> README(<code class="inl">98cea92</code> 기준)는 Hopper 지원과 이전 DeepSeek 모델 지원을 빼고 FP8/FP4 KV 형식을 바꾼 호환성 깨는 릴리스를 공지하며, 해당 사용자는 예전 커밋을 쓰라고 안내한다. 엔진이 검증한 버전에 고정해 두는 것이 안전하다.</li>
+  </ul>
+</section>
+
+<!-- ============ 6 ============ -->
+<section id="s6">
+  <h2><span class="num">6</span>
+    <span class="en">Rule of thumb: when does attention dominate a step?</span>
+    <span class="ko">어림 계산: 언제 어텐션이 스텝을 지배하나</span>
+  </h2>
+  <p class="en">In a decode step, the GPU reads every weight once (shared by the whole batch) and reads each sequence's KV cache once (not shared). Both are memory-bound, so compare bytes:</p>
+  <p class="ko">decode 스텝에서 GPU는 가중치를 한 번 읽고(batch 전체가 공유), 시퀀스마다 KV 캐시를 한 번씩 읽는다(공유하지 않음). 둘 다 메모리 바운드이므로 바이트로 비교하면 된다.</p>
+  <div class="eq">KV bytes per step = (KV bytes / token) × context × batch &nbsp;&nbsp;vs&nbsp;&nbsp; weight bytes</div>
+  <p class="en">Worked example with Llama 3 8B (32 layers, 8 KV heads, head dim 128, BF16): KV per token = 2 × 32 × 8 × 128 × 2 B = <b>128 KiB</b>. Weights ≈ 8B params × 2 B ≈ <b>16 GB</b>. Times use H100's 3.35 TB/s as a lower bound.</p>
+  <p class="ko">Llama 3 8B(레이어 32, KV head 8, head 차원 128, BF16)로 계산해 보자. 토큰당 KV = 2 × 32 × 8 × 128 × 2 B = <b>128 KiB</b>이다. 가중치는 약 8B 파라미터 × 2 B ≈ <b>16 GB</b>다. 시간은 H100의 3.35 TB/s로 잡은 하한이다.</p>
+  <table>
+    <thead><tr><th><span class="en">scenario</span><span class="ko">상황</span></th><th class="num"><span class="en">KV read / step</span><span class="ko">스텝당 KV 읽기</span></th><th class="num"><span class="en">weights / step</span><span class="ko">스텝당 가중치</span></th><th class="num"><span class="en">KV share</span><span class="ko">KV 비중</span></th><th class="num"><span class="en">step ≥</span><span class="ko">스텝 하한</span></th></tr></thead>
+    <tbody>
+      <tr><td><span class="en">chat: batch 8 × 2K context</span><span class="ko">채팅: batch 8 × 컨텍스트 2K</span></td><td class="num">2.1 GB</td><td class="num">16 GB</td><td class="num">12%</td><td class="num">5.4 ms</td></tr>
+      <tr><td><span class="en">break-even: batch × context ≈ 122K tokens</span><span class="ko">손익분기: batch × 컨텍스트 ≈ 12.2만 토큰</span></td><td class="num">16 GB</td><td class="num">16 GB</td><td class="num">50%</td><td class="num">9.6 ms</td></tr>
+      <tr class="hl"><td><span class="en">busy server: batch 32 × 8K context</span><span class="ko">바쁜 서버: batch 32 × 컨텍스트 8K</span></td><td class="num">34.4 GB</td><td class="num">16 GB</td><td class="num">68%</td><td class="num">15.0 ms</td></tr>
+      <tr><td><span class="en">long context: batch 4 × 128K</span><span class="ko">긴 컨텍스트: batch 4 × 128K</span></td><td class="num">68.7 GB</td><td class="num">16 GB</td><td class="num">81%</td><td class="num">25.3 ms</td></tr>
+    </tbody>
+  </table>
+  <p class="figcap"><span class="en">My own arithmetic from Llama 3 Table 3 shapes and the H100 bandwidth in FA-3 Table 1. Ignores activations, compute time and kernel overhead. The last row (68.7 GB of KV + 16 GB weights) would not fit in one 80 GB GPU; it shows the trend.</span><span class="ko">Llama 3 Table 3의 모양과 FA-3 Table 1의 H100 대역폭으로 직접 계산했다. 활성값, 연산 시간, 커널 오버헤드는 뺐다. 마지막 행(KV 68.7 GB + 가중치 16 GB)은 80 GB GPU 한 장에 들어가지 않으며 경향을 보이려는 값이다.</span></p>
+
+<svg class="fig" viewBox="0 0 760 200" role="img" aria-label="Bytes read per decode step: weights fixed at 16 GB, KV grows with batch times context">
+  <style>.t{font:600 12px -apple-system,sans-serif;fill:var(--ink)}.k{font:10.5px -apple-system,sans-serif;fill:var(--muted)}.kb{font:600 10.5px -apple-system,sans-serif;fill:var(--ink)}</style>
+  <text x="20" y="18" class="t">Bytes read per decode step (Llama 3 8B, BF16) · 1 px ≈ 0.18 GB</text>
+  <text x="20" y="52" class="kb">8 × 2K</text>
+  <rect x="140" y="38" width="89" height="22" fill="var(--purple-bd)"/><rect x="229" y="38" width="12" height="22" fill="var(--amber-bd)"/><text x="248" y="54" class="k">18.1 GB</text>
+  <text x="20" y="88" class="kb">break-even</text>
+  <rect x="140" y="74" width="89" height="22" fill="var(--purple-bd)"/><rect x="229" y="74" width="89" height="22" fill="var(--amber-bd)"/><text x="325" y="90" class="k">32 GB</text>
+  <text x="20" y="124" class="kb">32 × 8K</text>
+  <rect x="140" y="110" width="89" height="22" fill="var(--purple-bd)"/><rect x="229" y="110" width="191" height="22" fill="var(--amber-bd)"/><text x="427" y="126" class="k">50.4 GB</text>
+  <text x="20" y="160" class="kb">4 × 128K</text>
+  <rect x="140" y="146" width="89" height="22" fill="var(--purple-bd)"/><rect x="229" y="146" width="382" height="22" fill="var(--amber-bd)"/><text x="618" y="162" class="k">84.7 GB</text>
+  <rect x="140" y="182" width="12" height="10" fill="var(--purple-bd)"/><text x="158" y="191" class="k">weights (shared by batch)</text>
+  <rect x="320" y="182" width="12" height="10" fill="var(--amber-bd)"/><text x="338" y="191" class="k">KV cache (per sequence, read by attention)</text>
+</svg>
+  <p class="figcap"><span class="en">Fig. 6. Weight bytes stay fixed while KV bytes scale with batch × context. Values from the table above.</span><span class="ko">그림 6. 가중치 바이트는 고정이고 KV 바이트는 batch × 컨텍스트에 비례한다. 값은 위 표와 같다.</span></p>
+
+  <div class="callout c-amber">
+    <span class="tag"><span class="en">rule of thumb</span><span class="ko">어림 규칙</span></span>
+    <ul class="en">
+      <li>Attention outweighs the weight reads once <b>batch × context &gt; weight bytes ÷ KV bytes per token</b> (about 122K tokens for Llama 3 8B in BF16).</li>
+      <li>Past that point, decode throughput is set by KV bytes: GQA/MLA, FP8 KV and prefix sharing help more than a faster GEMM.</li>
+      <li>Prefill is different: it is compute-bound, so FA-3/FA-4 style Tensor Core efficiency is what pays off there.</li>
+    </ul>
+    <ul class="ko">
+      <li><b>batch × 컨텍스트 &gt; 가중치 바이트 ÷ 토큰당 KV 바이트</b>가 되면 어텐션이 가중치 읽기보다 커진다. BF16 Llama 3 8B면 약 12.2만 토큰이다.</li>
+      <li>그 지점을 넘으면 decode 처리량은 KV 바이트가 정한다. 더 빠른 GEMM보다 GQA/MLA, FP8 KV, prefix 공유가 더 효과적이다.</li>
+      <li>prefill은 다르다. 연산 바운드라서 FA-3/FA-4 같은 Tensor Core 효율 개선이 효과를 낸다.</li>
+    </ul>
+  </div>
+  <div class="callout c-purple">
+    <span class="tag"><span class="en">editor's note</span><span class="ko">편집자 주</span></span>
+    <p class="en">This model is deliberately crude: it treats both reads as perfectly bandwidth-bound and ignores compute time, which grows with batch size until the weight GEMMs themselves become compute-bound. It is a first estimate for deciding where to look, not a performance prediction. Profile before optimizing.</p>
+    <p class="ko">이 모델은 일부러 거칠게 만들었다. 두 읽기를 모두 완벽히 대역폭에 묶인 것으로 보고 연산 시간은 무시했다. 실제로는 batch가 커질수록 연산 시간이 늘고, 결국 가중치 GEMM 자체가 연산 바운드가 된다. 어디를 볼지 정하는 첫 어림이지 성능 예측이 아니다. 최적화 전에는 프로파일링부터 한다.</p>
+  </div>
+</section>
+
+<!-- ============ SOURCES ============ -->
+<section id="sources">
+  <h2>
+    <span class="en">Sources</span>
+    <span class="ko">출처</span>
+  </h2>
+  <ul class="srcs">
+    <li>Dao, Fu, Ermon, Rudra, Ré. <i>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness.</i> <a href="https://arxiv.org/abs/2205.14135">arXiv:2205.14135</a> (§2.1 A100 hierarchy, §2.2 Algorithm 0, §3.1 tiling and online softmax, §3.2 Theorem 2)</li>
+    <li>Dao. <i>FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning.</i> <a href="https://arxiv.org/abs/2307.08691">arXiv:2307.08691</a> (§3.1 non-matmul FLOPs, §3.2 sequence parallelism, §3.3 warp partitioning)</li>
+    <li>Shah, Bikshandi, Zhang, Thakkar, Ramani, Dao. <i>FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision.</i> <a href="https://arxiv.org/abs/2407.08608">arXiv:2407.08608</a> (Table 1 H100 hierarchy, §3.1 warp specialization and ping-pong, §3.3 FP8)</li>
+    <li>Kwon et al. <i>Efficient Memory Management for Large Language Model Serving with PagedAttention.</i> <a href="https://arxiv.org/abs/2309.06180">arXiv:2309.06180</a> (§4.1, §5.1, §7.1, §7.2)</li>
+    <li>Ainslie et al. <i>GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints.</i> <a href="https://arxiv.org/abs/2305.13245">arXiv:2305.13245</a>; Shazeer. <i>Fast Transformer Decoding: One Write-Head is All You Need.</i> <a href="https://arxiv.org/abs/1911.02150">arXiv:1911.02150</a> (MQA)</li>
+    <li>DeepSeek-AI. <i>DeepSeek-V2.</i> <a href="https://arxiv.org/abs/2405.04434">arXiv:2405.04434</a> (MLA, 93.3% KV-cache reduction claim)</li>
+    <li>Llama Team. <i>The Llama 3 Herd of Models.</i> <a href="https://arxiv.org/abs/2407.21783">arXiv:2407.21783</a> (Table 3: 8B has 32 layers, model dim 4096, 32 heads, 8 KV heads)</li>
+    <li>flash-attention @ 928cdea: <a href="https://github.com/Dao-AILab/flash-attention/blob/928cdea0aaa96ea99a366109cc64d4207a69b84d/README.md">README.md</a> (2.2 inference notes, 2.5 paged KV, FA-4) · <a href="https://github.com/Dao-AILab/flash-attention/blob/928cdea0aaa96ea99a366109cc64d4207a69b84d/flash_attn/flash_attn_interface.py#L1485">flash_attn_with_kvcache</a> (block_table, num_splits, MQA/GQA)</li>
+    <li>vLLM @ 7a3b1e3: <a href="https://github.com/vllm-project/vllm/blob/7a3b1e3bcacfafc7167a6320e49773f79ba59180/docs/design/attention_backends.md">docs/design/attention_backends.md</a> · <a href="https://github.com/vllm-project/vllm/blob/7a3b1e3bcacfafc7167a6320e49773f79ba59180/vllm/platforms/cuda.py#L81-L178">vllm/platforms/cuda.py, _get_backend_priorities</a></li>
+    <li>SGLang @ d102711: <a href="https://github.com/sgl-project/sglang/blob/d10271148bde617b9a9d863ce60238702c07ff6b/docs/docs/advanced_features/attention_backend.mdx">docs/docs/advanced_features/attention_backend.mdx</a></li>
+    <li>FlashMLA @ 98cea92: <a href="https://github.com/deepseek-ai/FlashMLA/blob/98cea9223f942d0dac14e19a7151da860207d169/README.md">README.md</a></li>
+  </ul>
+  <p class="en"><b>What is mine rather than sourced:</b> the worked numbers in §1.3, §2.1, §4.1, §4.4 and §6, the diagrams (redrawn after the cited figures), and the rule of thumb in §6.</p>
+  <p class="ko"><b>출처가 아닌 내 작업:</b> §1.3, §2.1, §4.1, §4.4, §6의 계산 예시, 그림(인용한 원본 그림을 바탕으로 다시 그림), §6의 어림 규칙.</p>
+</section>
+
+<footer>
+  <span class="en">FlashAttention <a href="https://arxiv.org/abs/2205.14135">arXiv:2205.14135</a> · FA-2 <a href="https://arxiv.org/abs/2307.08691">arXiv:2307.08691</a> · FA-3 <a href="https://arxiv.org/abs/2407.08608">arXiv:2407.08608</a> · written 2026-12-27.</span>
+  <span class="ko">FlashAttention <a href="https://arxiv.org/abs/2205.14135">arXiv:2205.14135</a> · FA-2 <a href="https://arxiv.org/abs/2307.08691">arXiv:2307.08691</a> · FA-3 <a href="https://arxiv.org/abs/2407.08608">arXiv:2407.08608</a> · 작성 2026-12-27.</span>
+</footer>
+
+</div>
+<script src="../assets/i18n.js"></script>
+</body>
+</html>
